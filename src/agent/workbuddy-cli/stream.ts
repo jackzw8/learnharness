@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { isDeepStrictEqual } from "node:util";
 
 import {
 	createAssistantMessageEventStream,
@@ -24,6 +25,8 @@ import { WorkBuddyLaunchError, createWorkBuddyLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
 import { WorkBuddyCliError } from "./constants.ts";
 import { toCliInput, toStreamJsonLine } from "./transcript.ts";
+import { BRIDGE_SERVER_NAME, createToolBridge, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 
 type RunOptions = { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal };
 type WorkBuddyChild = ChildProcessWithoutNullStreams | null;
@@ -111,14 +114,17 @@ class WorkBuddyTurn {
 	private readonly contentIndexes = new Map<number, number>();
 	private readonly partialJson = new Map<number, string>();
 	private readonly toolBlocks = new Map<number, ToolCall>();
-	/** Tool intents seen on the stream; recorded, never executed in S2. */
+	/** Tool intents seen on the stream. Only admitted after MCP triple-match. */
 	private readonly intents: ToolCall[] = [];
+	/** The current message called a harness tool by its bare name; CLI rejects it. */
+	skippedBareCall = false;
 	started = false;
 	finished = false;
 
 	constructor(
 		private readonly stream: AssistantMessageEventStream,
 		model: Model<Api>,
+		private readonly harnessToolNames: ReadonlySet<string>,
 	) {
 		this.output = createOutput(model);
 	}
@@ -127,6 +133,7 @@ class WorkBuddyTurn {
 		if (this.finished) return;
 		switch (event.type) {
 			case "messageStart":
+				this.skippedBareCall = false;
 				this.updateUsage(event.usage);
 				this.start();
 				return;
@@ -166,10 +173,9 @@ class WorkBuddyTurn {
 				if (event.stopReason) this.setStopReason(event.stopReason);
 				return;
 			case "messageStop":
-				// S2 has no admission/continuation mechanism: a tool_use intent
-				// completes the turn (recorded, never executed). S3 will hold the
-				// turn open until a matching MCP request is admitted.
-				this.finish();
+				// Tool intent alone never finishes the turn: hold it open until
+				// a matching authenticated MCP request is admitted (S3).
+				if (this.output.stopReason !== "toolUse") this.finish();
 				return;
 			case "assistantError":
 				this.fail(event.error === NOT_SIGNED_IN_ERROR ? WorkBuddyCliError.NotSignedIn : event.text || event.error, "error");
@@ -183,8 +189,22 @@ class WorkBuddyTurn {
 		}
 	}
 
+	get waitingForAdmission(): boolean { return !this.finished && this.output.stopReason === "toolUse"; }
 	getIntents(): readonly ToolCall[] { return this.intents; }
 	getMessage(): AssistantMessage { return this.output; }
+
+	/** Publish admitted calls to Pi. The ONLY path from intent to execution. */
+	admit(calls: ToolCall[]): void {
+		this.start();
+		for (const call of calls) {
+			const contentIndex = this.output.content.length;
+			this.output.content.push(call);
+			this.stream.push({ type: "toolcall_start", contentIndex, partial: this.output });
+			this.stream.push({ type: "toolcall_end", contentIndex, toolCall: call, partial: this.output });
+		}
+		this.output.stopReason = "toolUse";
+		this.finish();
+	}
 
 	fail(message: string, reason: "aborted" | "error"): void {
 		if (this.finished) return;
@@ -214,7 +234,17 @@ class WorkBuddyTurn {
 				this.stream.push({ type: "thinking_start", contentIndex, partial: this.output });
 				return;
 			case "toolUse":
-				this.toolBlocks.set(index, { type: "toolCall", id: block.id, name: block.name, arguments: {} });
+				if (!block.name.startsWith(`mcp__${BRIDGE_SERVER_NAME}__`)) {
+					// A bare harness-tool call has no MCP bridge tool; the CLI
+					// answers with an error and the model retries with the prefix.
+					if (this.harnessToolNames.has(block.name)) {
+						this.skippedBareCall = true;
+						return;
+					}
+					this.fail("WorkBuddy CLI emitted an unsupported native tool call", "error");
+					return;
+				}
+				this.toolBlocks.set(index, { type: "toolCall", id: block.id, name: toolNameFromMcp(block.name), arguments: {} });
 				return;
 		}
 	}
@@ -293,6 +323,101 @@ async function createTurnFiles(systemPrompt: string, mcpConfig: string): Promise
 	}
 }
 
+/**
+ * Holds the stream side of admission. A tool use is only executed after an
+ * authenticated MCP request whose identity, name and arguments match the
+ * streamed intent. Anything else fails closed — there is no stdout-only path.
+ */
+class WorkBuddyProcess {
+	private sourceCalls: ToolCall[] = [];
+	private sourceComplete = false;
+	private admitted: PendingToolCall[] = [];
+	private readonly cancelledIds = new Set<string>();
+	private stopping = false;
+
+	constructor(
+		private readonly child: ChildProcessWithoutNullStreams,
+		private readonly bridge: ToolBridge,
+		private readonly turn: WorkBuddyTurn,
+	) {}
+
+	/** Only authenticated MCP requests, never stdout intent alone, admit side effects. */
+	flushAdmissions(): void {
+		if (this.stopping || this.turn.finished || !this.sourceComplete) return;
+		const pending = this.bridge.getPendingToolCalls();
+		if (pending.length === 0) return;
+		const calls: ToolCall[] = [];
+		for (const call of pending) {
+			const intent = this.sourceCalls.find((candidate) => candidate.id === call.id);
+			if (!intent || intent.name !== call.name || !isDeepStrictEqual(intent.arguments, call.arguments)) {
+				this.fail("WorkBuddy CLI compatibility error: MCP call does not match its streamed tool intent");
+				return;
+			}
+			calls.push(intent);
+		}
+		this.sourceCalls = this.sourceCalls.filter((call) => !pending.some((admitted) => admitted.id === call.id));
+		this.admitted = pending;
+		this.turn.admit(calls);
+		this.kill(); // No held-child reuse in this stage: admit the batch, then exit.
+	}
+
+	cancelCall(call: PendingToolCall): void {
+		this.cancelledIds.add(call.id);
+		this.sourceCalls = this.sourceCalls.filter((intent) => intent.id !== call.id);
+	}
+
+	fail(message: string): void {
+		this.stopping = true;
+		this.turn.fail(message, "error");
+		this.kill();
+	}
+
+	kill(): void {
+		if (this.stopping && this.child.killed) return;
+		this.stopping = true;
+		if (!this.child.killed) this.child.kill();
+	}
+
+	get isStopping(): boolean { return this.stopping; }
+	get admittedCalls(): readonly PendingToolCall[] { return this.admitted; }
+
+	handleLine(line: string): void {
+		if (this.stopping || !line.trim()) return;
+		const event = parseCliLine(line);
+		if (!event) return;
+
+		if (event.type === "toolResults") {
+			// A tool_result before admission means the CLI ran the tool itself
+			// (native tool, not through the bridge). Fail closed.
+			if (event.ids.some((id) => this.sourceCalls.some((call) => call.id === id))) {
+				this.fail("WorkBuddy CLI returned a tool result before MCP admission");
+			}
+			return;
+		}
+		if (this.turn.finished) {
+			this.fail("WorkBuddy CLI moved on while harness tool calls were waiting for results");
+			return;
+		}
+		if (event.type === "messageStart" && this.sourceComplete && this.sourceCalls.length > 0) {
+			this.fail("WorkBuddy CLI moved on without admitting its harness tool calls");
+			return;
+		}
+		this.turn.handle(event);
+		if (this.turn.finished) { this.kill(); return; }
+		if (event.type === "messageStop" && this.turn.waitingForAdmission) {
+			const intents = this.turn.getIntents();
+			if (intents.length === 0 && this.turn.skippedBareCall) return;
+			if (intents.length === 0 || new Set(intents.map((call) => call.id)).size !== intents.length) {
+				this.fail("WorkBuddy CLI emitted an invalid tool batch");
+				return;
+			}
+			this.sourceCalls = intents.filter((call) => !this.cancelledIds.has(call.id));
+			this.sourceComplete = true;
+			this.flushAdmissions();
+		}
+	}
+}
+
 async function startProcess(
 	runCli: RunWorkBuddyCli,
 	turn: WorkBuddyTurn,
@@ -302,10 +427,24 @@ async function startProcess(
 	env: NodeJS.ProcessEnv,
 ): Promise<void> {
 	const input = toCliInput(context.messages);
-	const files = await createTurnFiles(input.systemPrompt, "{}");
-	const cleanup = () => Promise.all([rm(files.cwd, { recursive: true, force: true }), rm(files.privateDir, { recursive: true, force: true })]);
+	let processObj: WorkBuddyProcess | undefined;
+	const bridge = await createToolBridge(input.tools, {
+		onCall: () => processObj?.flushAdmissions(),
+		onError: (error) => processObj?.fail(error.message),
+		onCancel: (call) => processObj?.cancelCall(call),
+	});
+	let files: TurnFiles;
+	try {
+		files = await createTurnFiles(input.systemPrompt, bridge.mcpConfig);
+	} catch (error) {
+		await bridge.close();
+		throw error;
+	}
+	const cleanup = async () => {
+		await bridge.close();
+		await Promise.all([rm(files.cwd, { recursive: true, force: true }), rm(files.privateDir, { recursive: true, force: true })]);
+	};
 
-	// S2 has no bridge yet: an empty MCP config keeps the CLI's tool surface closed.
 	const args = toWorkBuddyArgs({
 		model: model.id,
 		effort: toEffort(options?.reasoning),
@@ -329,10 +468,10 @@ async function startProcess(
 
 	let stderr = "";
 	let closed = false;
+	processObj = new WorkBuddyProcess(child, bridge, turn);
 	const close = async () => {
 		if (closed) return;
 		closed = true;
-		// A CLI that exits without a final stream event must not leave the turn pending.
 		if (!turn.finished) turn.fail(START_FAILED_MESSAGE, "error");
 		await cleanup();
 	};
@@ -348,18 +487,17 @@ async function startProcess(
 	child.once("close", () => { if (stderr) console.error("WorkBuddy CLI stderr:", stderr); });
 
 	createInterface({ input: child.stdout }).on("line", (line) => {
-		try {
-			const event = parseCliLine(line);
-			if (event) turn.handle(event);
-		} catch {
-			turn.fail("WorkBuddy CLI emitted malformed stream output", "error");
-		}
+		try { processObj.handleLine(line); }
+		catch { processObj.fail("WorkBuddy CLI emitted malformed stream output"); }
 	});
 
-	if (options?.signal?.aborted) { turn.fail(ABORT_MESSAGE, "aborted"); child.kill(); await close(); return; }
-	options?.signal?.addEventListener("abort", () => { turn.fail(ABORT_MESSAGE, "aborted"); child.kill(); }, { once: true });
-	// S2 is a single one-way turn: write the input line then close stdin so the
-	// CLI knows the prompt is complete and can emit its final result.
+	if (options?.signal?.aborted) {
+		turn.fail(ABORT_MESSAGE, "aborted");
+		processObj.kill();
+		await close();
+		return;
+	}
+	options?.signal?.addEventListener("abort", () => { turn.fail(ABORT_MESSAGE, "aborted"); processObj.kill(); }, { once: true });
 	child.stdin.write(`${toStreamJsonLine(input.userContent)}\n`);
 	child.stdin.end();
 }
@@ -367,7 +505,8 @@ async function startProcess(
 export function createWorkBuddyStreamFunction(runCli: RunWorkBuddyCli): StreamFunction<Api, SimpleStreamOptions> {
 	return (model, context, options) => {
 		const stream = createAssistantMessageEventStream();
-		const turn = new WorkBuddyTurn(stream, model);
+		const harnessToolNames = new Set(getCurrentTools(context.messages).map((tool) => tool.name));
+		const turn = new WorkBuddyTurn(stream, model, harnessToolNames);
 		const env = toWorkBuddyEnv();
 		startProcess(runCli, turn, model, context, options, env).catch((error: unknown) => {
 			console.error("WorkBuddy CLI turn failed:", redactSensitive(String(error)));
