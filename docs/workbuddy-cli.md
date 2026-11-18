@@ -1,0 +1,125 @@
+# WorkBuddy CLI
+
+LearnHarness 可以把本机已安装的 **WorkBuddy / CodeBuddy CLI** 当作 External CLI 模型提供方。CLI 自己拥有认证、路由、模型访问与计费；LearnHarness 只发现、启动、解析该进程，不接管登录，也**不保证订阅额度可用**。本引擎同样 opt-in 默认关。
+
+> 本文是 S1「契约与实测」阶段的产出：把《LearnHarness-WorkBuddy-CLI-接入调研.md》及项目文档《…解决方案.md》《…MCP-Admission详解.md》《…风险详解》中「需实测 / 未证实」项固化为有结论的 checklist。所有结论的取证方式、证据等级与边界见 §实测结论。行为代码（adapter 实现）不在本阶段落地。
+
+## Set up
+
+1. 在**运行 LearnHarness server 的机器与 OS 用户**下自行安装并登录官方 CodeBuddy CLI。LearnHarness 不安装、不登录、不换号、不查询配额。
+2. 让 CLI 可被发现。发现顺序（D4）：`PATH` 中的 `codebuddy` / `cbc` → 桌面 App 内置 CLI → 用户显式配置路径。**Windows 注意**：本机实测 CLI 是 node 脚本而非独立 `.exe`，位于 `D:/Jackzw/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy`，由 WorkBuddy 自带 node 执行；发现规则必须能处理「桌面内置路径 + 指定 node 运行时」，不能只查 `PATH` 或要求 `.exe`。桌面启动环境与终端环境可能不同，按 server 的 OS 用户解析。
+3. 开启 **Settings → Providers → External CLI → WorkBuddy CLI**（默认关），用 **Check again** 刷新安装/版本状态。
+4. 选择模型。MVP 按 D2 用固定白名单起步，动态目录探测留作后续阶段。
+
+最低版本见[契约](../src/core/contracts/workbuddy-cli.ts)。探针只跑 `--version`（5 秒超时），**永不**表达认证、配额、计费；通过只说明安装与版本，既不代表账号可用，也不代表协议完全兼容。
+
+关闭 opt-in 只阻止新请求，不改写模型选择、不登出 CLI、不打断已准入轮次；运行中的工作用正常取消。账号层 11140 与 AGPL 义务见 §风险。
+
+## What goes through the CLI
+
+LearnHarness 保留 agent loop、工具、提问、教学 UI、持久化 transcript 与作业；CLI 只推理。启动参数（v2.176.0 `--help` 已逐项核对，见 §实测 P1~P6）：
+
+```
+codebuddy -p \
+  --output-format stream-json --input-format stream-json \
+  --mcp-config <临时文件> --strict-mcp-config \
+  --tools "" --disallowedTools <内置工具黑名单> \
+  --settings '<permissions.deny 等>' --setting-sources "" \
+  --no-session-persistence -y
+```
+
+- **无 shell、空临时 cwd**；只剔除 LearnHarness key store 注入的凭据，保留 CLI 原生认证与路由，不复制 saved API keys。
+- **能力收口不靠 `-y`**：`-y`（`--dangerously-skip-permissions`）在官方帮助中明确是绕过权限提示且 headless 必需，语义等价 `bypassPermissions`；真正收口靠 `--tools ""`（官方："Use `""` to disable all"）+ `--disallowedTools` + `init.tools` 机器校验。**不设 `CODEBUDDY_IS_SANDBOX=1`**——官方标注 high-risk full pass。
+- **MCP 准入是宿主侧代码，不是 CLI flag 的承诺**：流中 tool intent 不足以执行；执行需持一次性 Bearer token 的 loopback MCP 请求，且 unique identity、name、arguments 三重匹配。**失配 fail closed，没有 stdout-only fallback**。identity 关联键由宿主自定（D10），缺失即 reject，绝不退化为 name+args 匹配。
+- 这些是集成边界，**不是 OS 沙箱或 provider-policy 认证**。用户认证/路由设置仍可用；managed settings 优先级可能反超；有界 stderr 日志可能含 CLI 诊断。
+
+### Instruction loading
+
+不假设 Claude Code 的 `CLAUDE_CODE_DISABLE_CLAUDE_MDS` 有 cbc 等价物（实测在 CLI 里未找到同名开关，见 P8）。用 `--settings` / `--setting-sources ""` / `--append-system-prompt` 组合隔离指令；CodeBuddy 自带一组 memory 开关（如 `CODEBUDDY_CODE_DISABLE_AUTO_MEMORY`、`CODEBUDDY_DISABLE_AUTO_MEMORY`、`DISABLE_SYSTEM_REMINDER_MD` 等，见 P8），是否覆盖 CLAUDE.md / 插件注入尚未行为实测。**指令隔离在最低版本未经运行时验证**，不作为对任意注入渠道的保证。
+
+## Questions, reuse, and cancellation
+
+持久化的 LearnHarness transcript（不是 CLI saved session）是权威；重放走 labelled user/assistant/tool 文本并保留图片（D5），**禁用 `--resume`**——即使 CLI 帮助里存在该参数也不改变契约。held child 闲置 10 分钟过期，MCP 超时 30 分钟。正常退出、失败、取消、闲置过期都关闭 bridge 与临时目录；OS 崩溃后不保证清理。取消能终止子进程与在途流。
+
+## Usage and troubleshooting
+
+token 来自 CLI stream usage，阶段事件与终态 usage 去重累加；积分不写 `total_cost_usd`。缺失上下文预算标 unknown，不猜。dollar cost 全 0 占位、菜单显示 **CLI billing / unpriced**——零费率不是免费推理。
+
+| 症状 | 检查 |
+| --- | --- |
+| 模型不可见 | 确认 opt-in 已开；确认发现规则覆盖桌面内置路径与 node 运行时。 |
+| not-found / version-unchecked / update-required | 修复/更新 CLI 后 **Check again**；版本探针 5 秒超时。 |
+| 满足版本但请求失败 | 在 CLI 外部检查原生登录态、路由、模型访问与配额；本 adapter 不报告认证/配额。 |
+| MCP identity / admission 报错 | 检查内置工具是否真的被 `--tools ""` 关闭、identity 是否随请求携带；**不要绕过 bridge 校验**。 |
+| 登录态不共享（桌面内置 CLI 无头报 `Authentication required`） | 走 PATH 中已登录的 CLI，或在 server 的 OS 用户下单独登录；见风险。 |
+| 无上下文上限/无美元估算 | 缺失预算元数据或 CLI 自有计费，不是零用量。 |
+
+## 风险
+
+- **账号合规**：11128 请求层、11140 账号层均来自社区抓包、无官方错误码文档；真 CLI 路线只绕开客户端指纹层，11140 照样生效。不做失败自动换号、不做激进重试、不做账号池；触发 11140 立即停测、不重试、切回 provider API key / 本地模型。
+- **AGPL-3.0**：D7 定稿仅自用，不分发/不托管；如日后公开 fork 或提供远程服务，须先完成 §5/§6/§13 义务（保留 LICENSE、显著声明修改、随附/提供 Corresponding Source）。
+- **identity 关联键（D10）**：CodeBuddy 侧未发现 `_meta["claudecode/toolUseId"]` 等价载体（见 P19），自定关联键、缺失即 reject。
+
+## Maintainer entry points
+
+S1 交付：本文件 + [`src/core/contracts/workbuddy-cli.ts`](../src/core/contracts/workbuddy-cli.ts)。S2 起实现 `src/agent/workbuddy-cli/`（发现/启动、stream 适配、MCP 准入、复用、重放、上下文），并在 `models.ts` 注册、在 settings/UI 加 opt-in。测试沿用合成 CLI + 合成 MCP，不依赖真实账号。
+
+---
+
+## 实测结论（S1，2026-11-18）
+
+### 取证方式与证据等级
+
+- **B 类·只读探测**：对真实 CLI 跑 `--version` / `--help`、只读扫 CLI 安装目录源码字符串。**不发起推理、不碰账号/计费**。
+- **A 类·合成验证**：合成 CLI 进程 / ndjson 输入 / MCP 请求，验证解析与规则行为；S1 不写行为代码，A 类结论多为「依据文档与合成样本、待 S2 实现时回归」。
+- 证据等级：`已核实`（本机 v2.176.0 直接取证）> `文档核实`（帮助/源码字符串）> `未证实`（需真实推理/账号，本阶段不碰）。
+
+### 环境基线
+
+| 项 | 结论 |
+|---|---|
+| CLI 来源 | 桌面 WorkBuddy 内置 `D:/Jackzw/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy`（node 脚本） |
+| 运行时 | WorkBuddy 自带 node `~/.workbuddy/binaries/node/versions/22.22.2-6/node`（v22.22.2） |
+| CLI 版本 | `2.176.0`（`node <codebuddy> --version` 实测） |
+| PATH | `codebuddy` / `cbc` 均不在 PATH；无独立 `codebuddy.exe` / `cbc.exe` |
+| VS Code 插件 | `tencent-cloud.coding-copilot-4.12.39997873` 不含独立 CLI |
+| 测试账号 | 未授权一次性测试账号；本阶段不做真实账号/推理验证 |
+
+### P1~P20 逐项结论
+
+| # | 待实测项 | 方式 | 结论 | 等级 / 去向 |
+|---|---|---|---|---|
+| P1 | `--mcp-config <file>` headless 生效 | B+A | `--help` 列有 `--mcp-config <fileOrString>`（"Load MCP servers from a JSON file or string"）；headless `-p` 下生效性待 S2 合成 CLI 校验 | 文档核实 → launch 设计 |
+| P2 | `--strict-mcp-config` 支持 | B+A | `--help` 确认："Only use MCP servers from --mcp-config, ignoring all other MCP configurations"；官方支持坐实 | 已核实 → D3 / contract 最低版本依据 |
+| P3 | `--model` / `--max-turns` / `--effort` / `--session-id` | B | 四项均在 `--help`：`--model <model>`、`--max-turns <number>`、`--effort <level>`（minimal/low/medium/high/xhigh/max）、`--session-id <uuid>` | 已核实 → launch 可用项 |
+| P4 | `--permission-prompt-tool` 可用性 | 文档+A | `--help` **完全无此参数**；此前「官方文档自相矛盾、不可依赖」判断成立 | 已核实 → 不照搬 claude-code 准入 |
+| P5 | `--permission-prompts none` 语义 | 文档 | `--help` **无 `--permission-prompts`**；cbc 无等价物，最低版本不绑此 flag | 已核实 → 不绑此 flag |
+| P5b | `--tools ""` 禁用内置工具且不影响 MCP 工具 | B+A | `--help` 确认 `--tools <value>`："Use `""` to disable all"；`init.tools` 机器校验、MCP 工具可见性待 S3 合成 CLI 回归 | 文档核实 → S3 门禁项 |
+| P5c | `-y` ≡ `bypassPermissions` 绕过面 | 文档+A | `--help`：`-y, --dangerously-skip-permissions`，"Bypass permission prompts (HIGH/CRITICAL still ask)"；须叠加 `--tools ""` + `--disallowedTools` + `init.tools` 校验；不设 `CODEBUDDY_IS_SANDBOX=1` | 已核实 → launch 设计约束 |
+| P6 | `CODEBUDDY_IS_SANDBOX=1` 语义 | B 文档 | `--help` 原文标注 "Isolated-sandbox full pass: CODEBUDDY_IS_SANDBOX=1 (process env only; high-risk)"；本项目明确**不设置** | 已核实 → launch 设计约束 |
+| P7 | `CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS=1` 降级 | B 源码 | 在 CLI dist 中命中 7 处，原文："run_in_background=true received but disabled via env CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS — falling back to foreground execution"；降级前台坐实 | 已核实 → 默认注入该环境变量 |
+| P8 | `CLAUDE_CODE_DISABLE_CLAUDE_MDS` 的 cbc 等价开关 | B 源码 | CLI 中**未找到** `CLAUDE_MDS` 等价开关；found CodeBuddy 自有 memory 开关（`CODEBUDDY_CODE_DISABLE_AUTO_MEMORY`、`CODEBUDDY_DISABLE_AUTO_MEMORY`、`DISABLE_SYSTEM_REMINDER_MD` 等）；CLAUDE.md 加载隔离仍未证实 | 部分核实 → 用 settings/prompt 组合，行为待 A 类 |
+| P9 | managed settings vs inline settings 优先级 | A | 本阶段无行为代码；S2 用合成 CLI 实测谁覆盖谁 | 未证实 → S2 A 类 |
+| P10 | thinking 档位 ↔ `effort` 映射 | B+A | `--effort` 档位已核实（minimal/low/medium/high/xhigh/max）；逐档位 stream 表现待 A 类 | 部分核实 → 填 `thinkingLevelMap` |
+| P11 | 桌面内置 CLI 无头登录态是否共享 | B | 需真实认证探测（会碰账号），本阶段不碰；未授权测试账号 | 未证实 → 降级策略：PATH 已登录 CLI / 单独登录 |
+| P12 | Windows 可执行入口 | B | 无 `.exe` / `.cbc.exe`；入口是 node 脚本 `codebuddy`，需指定 node 执行。文档此前「Windows 需直接可执行 `.exe`、只 `.cmd` 不合格」的 claude-code 经验**不适用**本 CLI | 已核实（**推翻调研假设**）→ 发现规则改路径 |
+| P13 | `stream-json` 事件字段稳定性 | A | 未跑真实推理，字段形状未实测；init/assistant/user/result 与 `usage_update`/`task_*`/`control_response` 形状以调研记录为准，待 S2 A 类合成样本回归 | 未证实 → stream 解析器契约 |
+| P14 | 模型目录探测来源 | B | `--model <model>` 帮助列出动态 ID：`fast-model`/`balanced-model`/`deep-model`、`hy4std`、`hy4flash(-free)`、`deepseek-v4.1-flash`、`glm-5.3(-flash)`、`glm-5.2`、`kimi-k3.1-pro`/`k3-1`/`k2.8-preview`、`deepseek-v4-pro`、`step-5-preview`、`mimo-v2.6-pro`、`space-bunny`、`custom-local:deepseek-flash`；为 D2 动态目录提供官方入口，但 MVP 仍按 D2 固定白名单起步 | 已核实 → D2 落地参考 |
+| P15 | 最低版本探测依据 | 汇总 | 以 P2/P1/P3/P5b + stream-json 字段为准；`--permission-prompts none` 不存在，不绑定。本机 v2.176.0 全部满足；官方「首次引入版本」无文档，最低版本定为已验证值并注明非官方稳定性契约（见 contract） | 已核实 → `WORKBUDDY_CLI_MINIMUM_VERSION` |
+| P16 | `--add-dir` 跨目录读取限制 | B+A | `--help` 有 `--add-dir <directories...>`；实际拦截行为待 S2 A 类 | 文档核实 → 故障排查表 |
+| P17 | `-p` 单发遇后台任务的报错行为 | A | P7 环境变量使后台任务降级前台，竞态应被规避；具体报错文案/退出码待 A 类 | 未证实 → 支撑 P7 决策 |
+| P18 | 敏感字段清单复核 | B 源码 | 在 CLI dist 命中 `control_response`、`enterprise_id` / `enterprise-id`；`initialize` 含 token / enterprise id / email 的调研结论保持；日志过滤规则必须覆盖 | 已核实 → 日志过滤规则 |
+| P19 | identity 关联键存在性 | B 源码 | CLI dist 中 `toolUseId` 仅作内部 task/后台工具/权限请求的 `tool_use_id`；`_meta` + `claudecode/toolUseId` 命名空间**不存在**。D10「自定关联键、缺失即 reject」成立，**未被推翻** | 已核实 → D10 / S3 关联键实现 |
+| P20 | `--tools ""` 生效性机器校验 | A | 同 P5b；`init.tools` 中确实无内置工具待 S3 合成 CLI 机器校验，不依赖文档承诺 | 未证实 → S3 门禁项 |
+
+### 推翻调研假设的三处（按铁律显式标注）
+
+1. **P12 Windows 入口**：调研/方案沿用了 claude-code 的「Windows 必须直接可执行 `.exe`、只 `.cmd` 不合格」经验；本机 CodeBuddy CLI 实为 node 脚本，无 `.exe`。发现规则改为支持桌面内置路径 + 指定 node 运行时。已回写本文 §Set up、方案 §8.1、计划 §1.1。
+2. **P15/P5 最低版本依据**：claude-code 用 `--permission-prompts none` 定最低版本；cbc **无此参数**，最低版本改以 `--tools ""` / `--strict-mcp-config` / `--mcp-config` / stream-json 字段为准——此口径在第二轮核实已定，本次 `--help` 进一步坐实。
+3. **P19 identity 关联键**：曾在 CLI dist 中见到 `toolUseId` 字样，一度可能推翻 D10；深挖上下文确认它是内部 task/权限字段，`_meta["claudecode/toolUseId"]` 命名空间不存在，D10 不变。此「证伪的推翻」也记录在此，防止后来者重复踩坑。
+
+### 本阶段未闭环、留给 S2/S3 的项
+
+- 需合成 CLI 行为验证：P1（headless 生效）、P5b/P20（`init.tools` 机器校验）、P9（settings 优先级）、P10（档位 stream 表现）、P13（事件字段稳定性）、P16（add-dir 拦截）、P17（报错行为）。
+- 需真实账号授权：P11（登录态）、P13 真 stream 字段抓取。
+- 按 G1 门禁，「未证实」是合法结论；上述项未闭环前，不声称已支持 WorkBuddy CLI。
