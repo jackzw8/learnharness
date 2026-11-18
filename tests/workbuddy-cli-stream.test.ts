@@ -58,7 +58,7 @@ async function collect(stream: AssistantMessageEventStream): Promise<AssistantMe
 	return events;
 }
 
-function runTurn(t: TestContext, scenario: string[]) {
+function runTurn(t: TestContext, scenario: string[], signal?: AbortSignal) {
 	const { run, calls, stderr } = makeRun(t, scenario);
 	const streamFn = createWorkBuddyStreamFunction(run);
 	const context = normalize({
@@ -66,7 +66,7 @@ function runTurn(t: TestContext, scenario: string[]) {
 		messages: [{ role: "user", content: "hi", timestamp: 0 }],
 		tools: [],
 	});
-	return { stream: streamFn(MODEL, context, undefined), calls, stderr };
+	return { stream: streamFn(MODEL, context, signal ? { signal } as never : undefined), calls, stderr };
 }
 
 const ev = {
@@ -123,20 +123,25 @@ test("unknown, truncated and invalid lines do not crash or miscount tokens", asy
 	assert.equal(done.message.usage.input, 7);
 });
 
-test("tool_use intent is recorded but never executed (S2 boundary)", async (t) => {
+test("tool_use intent stays pending (no stdout-only execution) until aborted", async (t) => {
+	const controller = new AbortController();
 	const { stream } = runTurn(t, [
 		ev.start(),
-		ev.blockStart(0, "tool_use"),
 		JSON.stringify({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu_1", name: "mcp__learnharness__read" } } }),
 		JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"path":"/x"}' } } }),
 		ev.blockStop(0), ev.delta("tool_use"), ev.stop(),
-	]);
-	const events = await collect(stream);
-	// The turn completes with toolUse as stopReason, but no toolcall chunk is
-	// emitted to Pi and no bridge is created — execution is S3's job.
-	const done = events.find((e) => e.type === "done") as { message: { stopReason: string } };
-	assert.equal(done.message.stopReason, "toolUse");
-	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 0);
+	], controller.signal);
+
+	// With no matching authenticated MCP request, the turn must not emit a
+	// toolcall or finish — only cancellation ends it. Abort once the scenario
+	// has been replayed (the CLI closes its stdout after message_stop).
+	const eventsPromise = collect(stream);
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	controller.abort();
+	const events = await eventsPromise;
+
+	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 0, "no tool execution without admission");
+	assert.ok(events.some((e) => e.type === "error"), "abort ends the pending turn as an error");
 });
 
 test("stderr with secrets is redacted before logging", () => {
