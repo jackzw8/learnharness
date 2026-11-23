@@ -178,3 +178,15 @@ workbuddy.ai/triggerSource, traceparent, baggage
 - 全路径清理统一：正常结束、失败、取消、闲置过期、配置变更、进程 close/error 都关闭 bridge、移除 held 注册并删除临时目录；终止后 1 秒升级 SIGKILL。
 - 上下文展示通用化：cbc 与 claude-code 共用「external CLI」语义——catalog 不提供美元价与标称窗口，`cliContextWindowOf` / StatsBar / side-context budget / pricing 均按 CLI 会话报告处理。
 - 测试：`workbuddy-cli-reuse` / `transcript` / `context-window` / `context-ui` 四组新增；合成 CLI + 合成 MCP，不依赖账号或额度。D10 自定关联键仍为 fail-closed；真 CLI 自定义 `_meta` 透传实测留待 S5 前的单独授权。
+
+---
+
+## S5 实现记录（2026-11-23，注册/设置/UI）
+
+- `src/agent/models.ts` 注册 `createWorkBuddyCliProvider(streamWorkBuddyCli)`；模型目录按 opt-in + 安装发现过滤，`toModelDto` 对外部 CLI 不报美元价与标称窗口。
+- `src/core/settings.ts` 新增严格解析的 `workbuddyCli.enabled`（默认关）；`PUT /api/settings/workbuddyCli` 与 `parseWorkBuddyCliSettingsBody` 复用 claudeCode 的布尔分区语义。
+- `src/server/workbuddy-cli-config.ts` + `src/server/workbuddy-cli.ts`：enabled 门禁、同源校验、`no-store`/`nosniff`；`GET /api/workbuddy-cli` 只跑安装/版本探针，不查认证/配额。
+- `components/settings/workbuddy-cli-status.tsx` 接入 Providers → External CLI：开关、状态、`Check again`；文案说明 CLI billing / unpriced、不查认证/额度、仅本机发现。模型菜单把两种 external CLI 统一显示为 CLI billing。
+- `app/layout.tsx` 改用 `next/font/local`，JetBrains Mono 与 Source Sans 3 的 latin 可变字体及 OFL 许可证随仓库分发；构建期不再请求 Google Fonts，绕开国内代理对字体下载的不稳定。
+- 测试：新增 `workbuddy-cli-opt-in / status-http / status-ui / harness` 四组 + provider 注册/settings-body 用例；30 项 S5 新测试全绿，505 项影响面回归中 5 项为已知 Windows 基线失败（路径 / SIGTERM / 无扩展名 claude 二进制）。typecheck 0、lint 0 error / 1 既有 warning。
+- 构建验证未绿：本机 WorkBuddy Node safe-delete shim 拖慢 `.next` 清理，去掉 shim 后 webpack 构建进入编译，但 5 分钟内未完成；字体外链已去除，仍需单独完成 G5 构建门禁。
