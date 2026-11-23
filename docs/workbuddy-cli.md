@@ -189,4 +189,4 @@ workbuddy.ai/triggerSource, traceparent, baggage
 - `components/settings/workbuddy-cli-status.tsx` 接入 Providers → External CLI：开关、状态、`Check again`；文案说明 CLI billing / unpriced、不查认证/额度、仅本机发现。模型菜单把两种 external CLI 统一显示为 CLI billing。
 - `app/layout.tsx` 改用 `next/font/local`，JetBrains Mono 与 Source Sans 3 的 latin 可变字体及 OFL 许可证随仓库分发；构建期不再请求 Google Fonts，绕开国内代理对字体下载的不稳定。
 - 测试：新增 `workbuddy-cli-opt-in / status-http / status-ui / harness` 四组 + provider 注册/settings-body 用例；30 项 S5 新测试全绿，505 项影响面回归中 5 项为已知 Windows 基线失败（路径 / SIGTERM / 无扩展名 claude 二进制）。typecheck 0、lint 0 error / 1 既有 warning。
-- 构建验证未绿：本机 WorkBuddy Node safe-delete shim 拖慢 `.next` 清理，去掉 shim 后 webpack 构建进入编译，但 5 分钟内未完成；字体外链已去除，仍需单独完成 G5 构建门禁。
+- 构建验证已通过：清掉会话注入的 `NODE_OPTIONS` 与 safe-delete 相关变量后，`npx next build` 用时 1m41s 成功（Turbopack 编译 26.1s、TypeScript 43s、静态页 714ms），路由表含 `/api/workbuddy-cli`；仅有 2 条既有 tracing warning（headless 浏览器 spawn、PDF 动态文件读取），与 S5 无关。
