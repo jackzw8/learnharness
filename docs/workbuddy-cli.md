@@ -101,7 +101,7 @@ S1 交付：本文件 + [`src/core/contracts/workbuddy-cli.ts`](../src/core/cont
 | P8 | `CLAUDE_CODE_DISABLE_CLAUDE_MDS` 的 cbc 等价开关 | B 源码 | CLI 中**未找到** `CLAUDE_MDS` 等价开关；found CodeBuddy 自有 memory 开关（`CODEBUDDY_CODE_DISABLE_AUTO_MEMORY`、`CODEBUDDY_DISABLE_AUTO_MEMORY`、`DISABLE_SYSTEM_REMINDER_MD` 等）；CLAUDE.md 加载隔离仍未证实 | 部分核实 → 用 settings/prompt 组合，行为待 A 类 |
 | P9 | managed settings vs inline settings 优先级 | A | 本阶段无行为代码；S2 用合成 CLI 实测谁覆盖谁 | 未证实 → S2 A 类 |
 | P10 | thinking 档位 ↔ `effort` 映射 | B+A | `--effort` 档位已核实（minimal/low/medium/high/xhigh/max）；逐档位 stream 表现待 A 类 | 部分核实 → 填 `thinkingLevelMap` |
-| P11 | 桌面内置 CLI 无头登录态是否共享 | B | 需真实认证探测（会碰账号），本阶段不碰；未授权测试账号 | 未证实 → 降级策略：PATH 已登录 CLI / 单独登录 |
+| P11 | 桌面内置 CLI 无头登录态是否共享 | B 运行时 | 2026-11-23 实测：embedded CLI 读 `~/.workbuddy-ai`，桌面 WorkBuddy 登录态在 `~/.workbuddy`，**不共享**；无头推理报 `Authentication required. Please use /login`（token 0 消耗）。`--version`/`--help` 不需认证仍可用 | 已核实（坐实风险）→ 降级策略：PATH 已登录 CLI / 单独登录 |
 | P12 | Windows 可执行入口 | B | 无 `.exe` / `.cbc.exe`；入口是 node 脚本 `codebuddy`，需指定 node 执行。文档此前「Windows 需直接可执行 `.exe`、只 `.cmd` 不合格」的 claude-code 经验**不适用**本 CLI | 已核实（**推翻调研假设**）→ 发现规则改路径 |
 | P13 | `stream-json` 事件字段稳定性 | A | 未跑真实推理，字段形状未实测；init/assistant/user/result 与 `usage_update`/`task_*`/`control_response` 形状以调研记录为准，待 S2 A 类合成样本回归 | 未证实 → stream 解析器契约 |
 | P14 | 模型目录探测来源 | B | `--model <model>` 帮助列出动态 ID：`fast-model`/`balanced-model`/`deep-model`、`hy4std`、`hy4flash(-free)`、`deepseek-v4.1-flash`、`glm-5.3(-flash)`、`glm-5.2`、`kimi-k3.1-pro`/`k3-1`/`k2.8-preview`、`deepseek-v4-pro`、`step-5-preview`、`mimo-v2.6-pro`、`space-bunny`、`custom-local:deepseek-flash`；为 D2 动态目录提供官方入口，但 MVP 仍按 D2 固定白名单起步 | 已核实 → D2 落地参考 |
@@ -121,5 +121,19 @@ S1 交付：本文件 + [`src/core/contracts/workbuddy-cli.ts`](../src/core/cont
 ### 本阶段未闭环、留给 S2/S3 的项
 
 - 需合成 CLI 行为验证：P1（headless 生效）、P5b/P20（`init.tools` 机器校验）、P9（settings 优先级）、P10（档位 stream 表现）、P13（事件字段稳定性）、P16（add-dir 拦截）、P17（报错行为）。
-- 需真实账号授权：P11（登录态）、P13 真 stream 字段抓取。
+- 需真实账号授权：~~P11（登录态）~~ 已于 2026-11-23 运行时核实（见下）、P13 真 stream 字段抓取。
 - 按 G1 门禁，「未证实」是合法结论；上述项未闭环前，不声称已支持 WorkBuddy CLI。
+
+---
+
+## 真 CLI MCP 握手观测（2026-11-23，S3 后补充）
+
+授权范围内的只读观测 + 一次最小推理尝试，结论存档于文档工作空间 `temp/mcp-probe/观测报告.md`（临时目录，不入 git）。
+
+**已运行时证实（零额度消耗）**：本机桌面内置 CLI 能以 `--mcp-config` + `--strict-mcp-config` 连上一个最小 MCP server，完成 `initialize` → `notifications/initialized` → `GET` → `tools/list` 全流程，`system/init` 报 `mcp_servers:[{name:probe,status:connected}]`，工具以 `mcp__<server>__<tool>` 前缀注册。用 `--max-turns 0` 时 input/output tokens 均为 0——**发现/握手/工具注册可在推理前完全验证**，为 D4 三级发现、P1 headless、bridge 与 CLI 的握手兼容性提供运行时证据。
+
+**identity 关联键（D10/P19）仍未闭环**：一次真实工具调用尝试因 embedded CLI 报 `Authentication required. Please use /login` 而失败（token 0 消耗），未产生 `tools/call` 报文。静态源码给出强线索但非运行时证据：`toolMetaResolver` 只向下传 `{__session, __runContext, __toolCallId}` 三个 `__` 前缀字段，而 `extractMcpCallSideband` 会剥离所有 `__` 前缀字段后才把剩余部分作为 `_meta` 透传——**暗示 CLI 自主发起的 MCP tools/call 默认不携带可绑定的唯一关联键**。若属实，需调整关联策略（例如把 call id 编码进工具名/参数保留字段），但那属于改契约，须先回写设计文档。
+
+**P11 坐实**：embedded CLI 与桌面登录态不共享（配置根 `~/.workbuddy-ai` vs `~/.workbuddy`），无头推理不可用，除非用户以官方方式单独登录或确认登录态复用方式。这与 adapter 契约测试（合成 CLI，不需账号）不冲突。
+
+**对 S5 的影响**：MVP 端到端验收需要真实工具调用，而这依赖登录态 + 关联键两道未闭环项。在此之前不得声称已支持 WorkBuddy CLI；adapter 的 fail-closed 保守设计（D10）保持不变。
