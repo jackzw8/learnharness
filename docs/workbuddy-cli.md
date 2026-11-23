@@ -39,11 +39,11 @@ codebuddy -p \
 
 ## Questions, reuse, and cancellation
 
-持久化的 LearnHarness transcript（不是 CLI saved session）是权威；重放走 labelled user/assistant/tool 文本并保留图片（D5），**禁用 `--resume`**——即使 CLI 帮助里存在该参数也不改变契约。held child 闲置 10 分钟过期，MCP 超时 30 分钟。正常退出、失败、取消、闲置过期都关闭 bridge 与临时目录；OS 崩溃后不保证清理。取消能终止子进程与在途流。
+持久化的 LearnHarness transcript（不是 CLI saved session）是权威；重放走 labelled user/assistant/tool 文本并保留图片（D5），**禁用 `--resume`**——即使 CLI 帮助里存在该参数也不改变契约（S4 启动参数有负向测试）。held child 闲置 10 分钟过期，MCP 超时 30 分钟：宿主注册表先杀进程，避免 CLI 自己 30 分钟超时后才放弃。复用前校验 owner/session、model-visible history、tools、system prompt、model、effort 与环境；不兼容即杀旧进程、起新进程并用 labelled 文本重放，admitted 之后的兼容性失败则上报给下一轮，不能静默掩盖。正常退出、失败、取消、闲置过期、配置变更都关闭 bridge 与临时目录，必要时升级 SIGKILL；OS 崩溃后不保证清理。取消能终止子进程与在途流。
 
 ## Usage and troubleshooting
 
-token 来自 CLI stream usage，阶段事件与终态 usage 去重累加；积分不写 `total_cost_usd`。缺失上下文预算标 unknown，不猜。dollar cost 全 0 占位、菜单显示 **CLI billing / unpriced**——零费率不是免费推理。
+token 来自 CLI stream usage，阶段事件与终态 usage 去重累加；积分不写 `total_cost_usd`。缺失上下文预算标 unknown，不猜。真实 v2.185.0 的 `result.modelUsage[model].contextWindow` 为 0，`usage_update._meta` 只含 `codebuddy.ai/contextUsed`（已用量，不是预算），CLI dist 中也没有 Claude Code 的 `get_context_usage` 控制请求；因此 S4 的探测是**被动读取**：只有 CLI 明确报出正整数才展示 effective budget，否则 UI 只显示已用量，不给标称窗口兜底。dollar cost 全 0 占位、菜单显示 **CLI billing / unpriced**——零费率不是免费推理。
 
 | 症状 | 检查 |
 | --- | --- |
@@ -166,3 +166,15 @@ workbuddy.ai/triggerSource, traceparent, baggage
 - 设计含义（待 S4/S5 决策，先回写文档再实现）：
   1. 若要复用 `workbuddy.ai/messageId` 作 identity，需在 stream 侧也能读到同一 messageId 才能绑定——当前 stream 事件未证实带该字段。
   2. 更稳妥仍是 S3 现有策略：宿主自定关联键注入调用上下文，缺失即 reject。运行时已证明 CLI 会透传非 `__` 前缀的 `_meta` 字段，所以「宿主注入自定义键 → CLI 透传」这条路**在真实 CLI 上可行**（此前仅为静态推测），值得作为 S4 的实测项验证。
+
+---
+
+## S4 实现记录（2026-11-23，复用/重放/上下文）
+
+- 新增 `src/agent/workbuddy-cli/live-processes.ts`：held child 注册表，闲置 10 分钟过期（低于 CLI 30 分钟 MCP 超时），owner/session/tool-call-ids 三键匹配。
+- 新增 `src/agent/workbuddy-cli/reuse-context.ts`：model-visible history + model/effort/systemPrompt/tools 配置比较；环境变化通过 `configuration.env` 一并参与比较。
+- 改造 `src/agent/workbuddy-cli/transcript.ts` 的调用链：重放仍是 labelled user/assistant/tool 文本、保留图片；启动参数无 `--resume`（负向测试）。admitted 后的桥接/兼容性失败进入 `pendingError`，由下一轮消费并上报，不被重放掩盖。
+- 新增 `src/agent/workbuddy-cli/context-window.ts`：被动探测有效预算，不发送控制请求、不猜用量；真 CLI 未报正整数时保持 unknown。
+- 全路径清理统一：正常结束、失败、取消、闲置过期、配置变更、进程 close/error 都关闭 bridge、移除 held 注册并删除临时目录；终止后 1 秒升级 SIGKILL。
+- 上下文展示通用化：cbc 与 claude-code 共用「external CLI」语义——catalog 不提供美元价与标称窗口，`cliContextWindowOf` / StatsBar / side-context budget / pricing 均按 CLI 会话报告处理。
+- 测试：`workbuddy-cli-reuse` / `transcript` / `context-window` / `context-ui` 四组新增；合成 CLI + 合成 MCP，不依赖账号或额度。D10 自定关联键仍为 fail-closed；真 CLI 自定义 `_meta` 透传实测留待 S5 前的单独授权。

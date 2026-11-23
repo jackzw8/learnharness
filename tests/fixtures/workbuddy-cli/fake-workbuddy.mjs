@@ -1,19 +1,12 @@
 /**
- * Minimal stand-in for the WorkBuddy CLI (S2 has no MCP bridge).
- * Drains stdin, then replays the ndjson scenario named by FAKE_CLI_SCENARIO.
+ * Minimal stand-in for the WorkBuddy CLI.
+ * Waits for the first stream-json user line (stdin stays open for a held
+ * child), then replays the ndjson scenario named by FAKE_CLI_SCENARIO.
  * Lines beginning with "{" are written verbatim to stdout.
  * Directives: {"fake":"exit","code":N,"stderr":"..."} or {"fake":"hold"}.
  */
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-
-async function drainStdin() {
-	await new Promise((resolve) => {
-		const rl = createInterface({ input: process.stdin });
-		rl.on("data", () => {});
-		rl.on("close", resolve);
-	});
-}
 
 const scenarioPath = process.env.FAKE_CLI_SCENARIO;
 if (!scenarioPath) {
@@ -21,7 +14,10 @@ if (!scenarioPath) {
 	process.exit(2);
 }
 
-await drainStdin();
+const input = createInterface({ input: process.stdin });
+await new Promise((resolve) => input.once("line", resolve));
+input.close();
+
 const lines = readFileSync(scenarioPath, "utf8").split("\n").filter(Boolean);
 
 for (const line of lines) {

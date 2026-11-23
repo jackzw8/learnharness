@@ -10,8 +10,10 @@ import {
 	type Api,
 	type AssistantMessage,
 	type AssistantMessageEventStream,
+	type Message,
 	type Model,
 	type SimpleStreamOptions,
+	type ToolResultMessage,
 	type StopReason,
 	type StreamFunction,
 	type ThinkingLevel,
@@ -24,6 +26,9 @@ import type { LhMessage } from "../../core/native-messages.ts";
 import { WorkBuddyLaunchError, createWorkBuddyLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
 import { WorkBuddyCliError } from "./constants.ts";
+import { WorkBuddyContextWindowProbe } from "./context-window.ts";
+import { addWorkBuddyLiveProcess, getWorkBuddyLiveProcess, removeWorkBuddyLiveProcess, type WorkBuddyLiveProcess } from "./live-processes.ts";
+import { configurationForWorkBuddyReuse, conversationForWorkBuddyReuse } from "./reuse-context.ts";
 import { toCliInput, toStreamJsonLine } from "./transcript.ts";
 import { BRIDGE_SERVER_NAME, createToolBridge, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
@@ -43,6 +48,9 @@ const EFFORTS: Record<ThinkingLevel, string> = {
 	minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max",
 };
 const ABORT_MESSAGE = "Request was aborted";
+// Keep the held child's MCP wait under the CLI's own tool timeout (source-verified
+// v2.176.0 dist: McpUtils.getToolTimeout reads MCP_TOOL_TIMEOUT).
+const MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
 const START_FAILED_MESSAGE = "WorkBuddy CLI failed to start";
 const NO_STOP_REASON_MESSAGE = "WorkBuddy CLI ended the message without a stop reason";
 const NOT_SIGNED_IN_ERROR = "authentication_failed";
@@ -94,6 +102,9 @@ export function toWorkBuddyEnv(): NodeJS.ProcessEnv {
 	return {
 		...externalCliEnv(),
 		CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS: "1",
+		// Give a held child headroom over the 10min host idle cap; the CLI's
+		// own MCP fetch timeout is 30min, not a model deadline.
+		MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS),
 		// CODEBUDDY_IS_SANDBOX=1 is deliberately NOT set (official: high-risk full pass).
 	};
 }
@@ -192,6 +203,9 @@ class WorkBuddyTurn {
 	get waitingForAdmission(): boolean { return !this.finished && this.output.stopReason === "toolUse"; }
 	getIntents(): readonly ToolCall[] { return this.intents; }
 	getMessage(): AssistantMessage { return this.output; }
+	setContextWindow(tokens: number): void {
+		if (!this.finished && Number.isSafeInteger(tokens) && tokens > 0) this.output.cliContextWindow = tokens;
+	}
 
 	/** Publish admitted calls to Pi. The ONLY path from intent to execution. */
 	admit(calls: ToolCall[]): void {
@@ -323,23 +337,133 @@ async function createTurnFiles(systemPrompt: string, mcpConfig: string): Promise
 	}
 }
 
+async function removeTurnResources(bridge: ToolBridge, files: TurnFiles): Promise<void> {
+	await Promise.all([
+		bridge.close(),
+		rm(files.cwd, { recursive: true, force: true }),
+		rm(files.privateDir, { recursive: true, force: true }),
+	]);
+}
+
 /**
  * Holds the stream side of admission. A tool use is only executed after an
  * authenticated MCP request whose identity, name and arguments match the
  * streamed intent. Anything else fails closed — there is no stdout-only path.
+ * With a trusted owner/session the admitted child is held for a compatible
+ * continuation instead of being killed after the batch.
  */
-class WorkBuddyProcess {
+class WorkBuddyProcess implements WorkBuddyLiveProcess {
+	toolCallIds: string[] = [];
+	private stderr = "";
+	private closed = false;
+	private stopping = false;
+	private killTimer: NodeJS.Timeout | undefined;
+	private signal: AbortSignal | undefined;
 	private sourceCalls: ToolCall[] = [];
 	private sourceComplete = false;
 	private admitted: PendingToolCall[] = [];
 	private readonly cancelledIds = new Set<string>();
-	private stopping = false;
+	private pendingError: string | undefined;
+	private contextWindow: number | undefined;
+	private readonly contextProbe: WorkBuddyContextWindowProbe;
 
 	constructor(
 		private readonly child: ChildProcessWithoutNullStreams,
 		private readonly bridge: ToolBridge,
-		private readonly turn: WorkBuddyTurn,
-	) {}
+		private readonly files: TurnFiles,
+		private turn: WorkBuddyTurn,
+		readonly owner: symbol,
+		readonly sessionId: string | undefined,
+		private readonly configuration: unknown,
+		private conversation: unknown[],
+	) {
+		this.contextProbe = new WorkBuddyContextWindowProbe((tokens) => {
+			this.contextWindow = tokens;
+			this.turn.setContextWindow(tokens);
+		});
+	}
+
+	start(stdinLine: string, signal: AbortSignal | undefined): void {
+		this.child.once("close", (code: number | null) => this.handleClose(`WorkBuddy CLI exited with code ${code}`));
+		this.child.once("error", (error) => {
+			console.error("WorkBuddy CLI process failed:", redactSensitive(String(error)));
+			this.turn.fail(START_FAILED_MESSAGE, "error");
+			this.handleClose(START_FAILED_MESSAGE);
+		});
+		this.child.stderr.setEncoding("utf8");
+		this.child.stderr.on("data", (chunk: string) => { this.stderr = redactSensitive((this.stderr + chunk).slice(-65_536)); });
+		this.child.stdin.on("error", (error) => console.error("WorkBuddy CLI stdin closed early:", redactSensitive(String(error))));
+		createInterface({ input: this.child.stdout }).on("line", (line) => {
+			try { this.handleLine(line); }
+			catch { this.fail("WorkBuddy CLI emitted malformed stream output"); }
+		});
+		this.setSignal(signal);
+		// Keep stdin open: the same child may continue after admitted tool results.
+		if (!this.stopping) this.child.stdin.write(`${stdinLine}\n`);
+	}
+
+	canContinue(owner: symbol, sessionId: string | undefined, configuration: unknown, messages: Message[], results: ToolResultMessage[]): boolean {
+		const conversation = conversationForWorkBuddyReuse(messages);
+		return !this.stopping && owner === this.owner && !!sessionId && sessionId === this.sessionId
+			&& isDeepStrictEqual(configuration, this.configuration)
+			&& isDeepStrictEqual(conversation.slice(0, this.conversation.length), this.conversation)
+			&& conversation.length === this.conversation.length + this.admitted.length
+			&& results.length === this.admitted.length
+			&& new Set(results.map((result) => result.toolCallId)).size === results.length
+			&& this.admitted.every((call) => results.some((result) => result.toolCallId === call.id && result.toolName === call.name));
+	}
+
+	continueTurn(turn: WorkBuddyTurn, messages: Message[], results: ToolResultMessage[], signal: AbortSignal | undefined): void {
+		removeWorkBuddyLiveProcess(this);
+		const admitted = this.admitted;
+		this.admitted = [];
+		this.conversation = structuredClone(conversationForWorkBuddyReuse(messages));
+		this.turn = turn;
+		if (this.contextWindow !== undefined) this.turn.setContextWindow(this.contextWindow);
+		this.sourceComplete = this.sourceCalls.length > 0;
+		this.setSignal(signal);
+		if (this.stopping) return;
+		for (const call of admitted) {
+			const result = results.find((candidate) => candidate.toolCallId === call.id)!;
+			this.bridge.resolveToolCall(call, result);
+		}
+		this.flushAdmissions();
+	}
+
+	kill(): void {
+		removeWorkBuddyLiveProcess(this);
+		if (this.stopping || this.closed) return;
+		this.stopping = true;
+		this.contextProbe.close();
+		if (!this.child.killed) this.child.kill();
+		this.killTimer = setTimeout(() => { if (!this.closed) this.child.kill("SIGKILL"); }, 1000);
+		this.killTimer.unref();
+	}
+
+	fail(message: string): void {
+		// A parallel request may fail after the admitted slice was handed to the
+		// host. Retain it for the continuation so replay cannot hide it.
+		if (this.sessionId && this.turn.finished && this.toolCallIds.length > 0) this.pendingError = message;
+		this.turn.fail(message, "error");
+		this.kill();
+		if (this.pendingError) addWorkBuddyLiveProcess(this);
+	}
+
+	consumeFailure(owner: symbol, turn: WorkBuddyTurn): boolean {
+		if (owner !== this.owner || !this.pendingError) return false;
+		const message = this.pendingError;
+		this.pendingError = undefined;
+		this.kill();
+		turn.fail(message, "error");
+		return true;
+	}
+
+	cancelCall(call: PendingToolCall): void {
+		this.cancelledIds.add(call.id);
+		// Already admitted work belongs to the host and cannot be undone. A
+		// queued request must never become executable after cancellation.
+		this.sourceCalls = this.sourceCalls.filter((intent) => intent.id !== call.id);
+	}
 
 	/** Only authenticated MCP requests, never stdout intent alone, admit side effects. */
 	flushAdmissions(): void {
@@ -357,32 +481,28 @@ class WorkBuddyProcess {
 		}
 		this.sourceCalls = this.sourceCalls.filter((call) => !pending.some((admitted) => admitted.id === call.id));
 		this.admitted = pending;
+		this.toolCallIds = pending.map((call) => call.id);
 		this.turn.admit(calls);
-		this.kill(); // No held-child reuse in this stage: admit the batch, then exit.
+		this.conversation.push(...structuredClone(conversationForWorkBuddyReuse([this.turn.getMessage()])));
+		if (this.sessionId) addWorkBuddyLiveProcess(this);
+		else this.kill(); // No trusted scope: return the batch, then use fresh replay.
 	}
 
-	cancelCall(call: PendingToolCall): void {
-		this.cancelledIds.add(call.id);
-		this.sourceCalls = this.sourceCalls.filter((intent) => intent.id !== call.id);
-	}
-
-	fail(message: string): void {
-		this.stopping = true;
-		this.turn.fail(message, "error");
+	private readonly abort = (): void => {
+		this.turn.fail(ABORT_MESSAGE, "aborted");
 		this.kill();
-	}
+	};
 
-	kill(): void {
-		if (this.stopping && this.child.killed) return;
-		this.stopping = true;
-		if (!this.child.killed) this.child.kill();
+	private setSignal(signal: AbortSignal | undefined): void {
+		this.signal?.removeEventListener("abort", this.abort);
+		this.signal = signal;
+		signal?.addEventListener("abort", this.abort, { once: true });
+		if (signal?.aborted) this.abort();
 	}
-
-	get isStopping(): boolean { return this.stopping; }
-	get admittedCalls(): readonly PendingToolCall[] { return this.admitted; }
 
 	handleLine(line: string): void {
 		if (this.stopping || !line.trim()) return;
+		this.contextProbe.handle(line);
 		const event = parseCliLine(line);
 		if (!event) return;
 
@@ -416,16 +536,59 @@ class WorkBuddyProcess {
 			this.flushAdmissions();
 		}
 	}
+
+	private handleClose(message: string): void {
+		if (this.closed) return;
+		this.closed = true;
+		this.contextProbe.close();
+		clearTimeout(this.killTimer);
+		removeWorkBuddyLiveProcess(this);
+		if (this.pendingError) addWorkBuddyLiveProcess(this);
+		this.signal?.removeEventListener("abort", this.abort);
+		if (this.stderr.trim()) console.error("WorkBuddy CLI stderr:", this.stderr.trim());
+		this.turn.fail(message, "error");
+		removeTurnResources(this.bridge, this.files).catch((error: unknown) => {
+			console.error("WorkBuddy CLI cleanup failed:", redactSensitive(String(error)));
+		});
+	}
+}
+
+function continueLiveProcess(
+	turn: WorkBuddyTurn,
+	owner: symbol,
+	sessionId: string | undefined,
+	configuration: unknown,
+	messages: Message[],
+	signal: AbortSignal | undefined,
+): boolean {
+	const assistantIndex = messages.findLastIndex((message) => message.role === "assistant");
+	const assistant = messages[assistantIndex];
+	if (assistant?.role !== "assistant") return false;
+	const ids = assistant.content.flatMap((block) => block.type === "toolCall" ? [block.id] : []);
+	const process = getWorkBuddyLiveProcess(ids, owner, sessionId);
+	if (!(process instanceof WorkBuddyProcess)) return false;
+	if (process.consumeFailure(owner, turn)) return true;
+	const trailing = messages.slice(assistantIndex + 1);
+	const results = trailing.filter((message): message is ToolResultMessage => message.role === "toolResult");
+	if (trailing.length !== results.length || !process.canContinue(owner, sessionId, configuration, messages, results)) {
+		process.kill();
+		return false;
+	}
+	process.continueTurn(turn, messages, results, signal);
+	return true;
 }
 
 async function startProcess(
 	runCli: RunWorkBuddyCli,
 	turn: WorkBuddyTurn,
 	model: Model<Api>,
-	context: { messages: Parameters<typeof toCliInput>[0] },
+	context: { messages: Message[] },
 	options: SimpleStreamOptions | undefined,
+	owner: symbol,
+	configuration: unknown,
 	env: NodeJS.ProcessEnv,
 ): Promise<void> {
+	if (options?.signal?.aborted) { turn.fail(ABORT_MESSAGE, "aborted"); return; }
 	const input = toCliInput(context.messages);
 	let processObj: WorkBuddyProcess | undefined;
 	const bridge = await createToolBridge(input.tools, {
@@ -440,10 +603,11 @@ async function startProcess(
 		await bridge.close();
 		throw error;
 	}
-	const cleanup = async () => {
-		await bridge.close();
-		await Promise.all([rm(files.cwd, { recursive: true, force: true }), rm(files.privateDir, { recursive: true, force: true })]);
-	};
+	if (options?.signal?.aborted) {
+		turn.fail(ABORT_MESSAGE, "aborted");
+		await removeTurnResources(bridge, files);
+		return;
+	}
 
 	const args = toWorkBuddyArgs({
 		model: model.id,
@@ -457,58 +621,36 @@ async function startProcess(
 	try {
 		child = await runCli(args, { cwd: files.cwd, env, signal: options?.signal });
 	} catch (error) {
-		await cleanup();
+		await removeTurnResources(bridge, files);
 		throw error;
 	}
 	if (!child) {
 		turn.fail(WorkBuddyCliError.CliNotFound, "error");
-		await cleanup();
+		await removeTurnResources(bridge, files);
 		return;
 	}
 
-	let stderr = "";
-	let closed = false;
-	processObj = new WorkBuddyProcess(child, bridge, turn);
-	const close = async () => {
-		if (closed) return;
-		closed = true;
-		if (!turn.finished) turn.fail(START_FAILED_MESSAGE, "error");
-		await cleanup();
-	};
-	child.once("close", () => { void close(); });
-	child.once("error", (error) => {
-		console.error("WorkBuddy CLI process failed:", redactSensitive(String(error)));
-		turn.fail(START_FAILED_MESSAGE, "error");
-		void close();
-	});
-	child.stderr.setEncoding("utf8");
-	child.stderr.on("data", (chunk: string) => { stderr = redactSensitive((stderr + chunk).slice(-65_536)); });
-	child.stdin.on("error", (error) => console.error("WorkBuddy CLI stdin closed early:", redactSensitive(String(error))));
-	child.once("close", () => { if (stderr) console.error("WorkBuddy CLI stderr:", stderr); });
-
-	createInterface({ input: child.stdout }).on("line", (line) => {
-		try { processObj.handleLine(line); }
-		catch { processObj.fail("WorkBuddy CLI emitted malformed stream output"); }
-	});
-
-	if (options?.signal?.aborted) {
-		turn.fail(ABORT_MESSAGE, "aborted");
-		processObj.kill();
-		await close();
-		return;
-	}
-	options?.signal?.addEventListener("abort", () => { turn.fail(ABORT_MESSAGE, "aborted"); processObj.kill(); }, { once: true });
-	child.stdin.write(`${toStreamJsonLine(input.userContent)}\n`);
-	child.stdin.end();
+	processObj = new WorkBuddyProcess(
+		child, bridge, files, turn, owner, options?.sessionId, configuration,
+		structuredClone(conversationForWorkBuddyReuse(context.messages)),
+	);
+	processObj.start(toStreamJsonLine(input.userContent), options?.signal);
 }
 
 export function createWorkBuddyStreamFunction(runCli: RunWorkBuddyCli): StreamFunction<Api, SimpleStreamOptions> {
+	const owner = Symbol("workbuddy-cli stream owner");
 	return (model, context, options) => {
 		const stream = createAssistantMessageEventStream();
 		const harnessToolNames = new Set(getCurrentTools(context.messages).map((tool) => tool.name));
 		const turn = new WorkBuddyTurn(stream, model, harnessToolNames);
 		const env = toWorkBuddyEnv();
-		startProcess(runCli, turn, model, context, options, env).catch((error: unknown) => {
+		// An existing child must not retain stale auth/routing after env changes.
+		const configuration = {
+			request: configurationForWorkBuddyReuse(model, context.messages, toEffort(options?.reasoning)),
+			env,
+		};
+		if (continueLiveProcess(turn, owner, options?.sessionId, configuration, context.messages, options?.signal)) return stream;
+		startProcess(runCli, turn, model, context, options, owner, configuration, env).catch((error: unknown) => {
 			console.error("WorkBuddy CLI turn failed:", redactSensitive(String(error)));
 			turn.fail(
 				options?.signal?.aborted ? ABORT_MESSAGE : error instanceof WorkBuddyLaunchError ? error.message : START_FAILED_MESSAGE,
