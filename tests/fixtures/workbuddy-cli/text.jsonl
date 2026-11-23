@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","model":"balanced-model","tools":[],"mcp_servers":[],"apiKeySource":"none","cwd":"/tmp/workbuddy-cli-empty"}
+{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":2,"output_tokens":0}}}}
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"WorkBuddy says hello"}}}
+{"type":"stream_event","event":{"type":"content_block_stop","index":0}}
+{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":2,"output_tokens":5}}}
+{"type":"stream_event","event":{"type":"message_stop"}}

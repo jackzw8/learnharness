@@ -25,6 +25,11 @@ for (const line of lines) {
 	try { directive = JSON.parse(line); } catch { /* not JSON: emit raw */ }
 	if (directive && typeof directive.fake === "string") {
 		if (directive.fake === "stderr") { process.stderr.write(`${directive.text ?? ""}\n`); continue; }
+		if (directive.fake === "checkpoint") { process.send?.({ type: "checkpoint" }); continue; }
+		if (directive.fake === "wait-for-message") {
+			await new Promise((resolve) => process.once("message", resolve));
+			continue;
+		}
 		if (directive.fake === "exit") {
 			if (directive.stderr) process.stderr.write(`${directive.stderr}\n`);
 			process.exit(directive.code ?? 0);

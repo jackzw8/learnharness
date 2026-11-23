@@ -62,3 +62,14 @@ it("reading-family repair does not change reading/input size, leading, or title 
 		assert.doesNotMatch(rules(selector).join("\n"), /font-size:|line-height:/);
 	}
 });
+
+it("root layout self-hosts the two variable fonts without a Google Fonts build request", async () => {
+	const layout = await fs.readFile(fileURLToPath(new URL("../app/layout.tsx", import.meta.url)), "utf8");
+	assert.doesNotMatch(layout, /next\/font\/google|fonts\.googleapis/);
+	assert.match(layout, /localFont\(\{ src: "\.\/fonts\/JetBrainsMono-latin\.woff2"/);
+	assert.match(layout, /localFont\(\{ src: "\.\/fonts\/SourceSans3-latin\.woff2"/);
+	for (const name of ["JetBrainsMono-latin.woff2", "SourceSans3-latin.woff2", "JetBrainsMono-OFL.txt", "SourceSans3-OFL.txt"]) {
+		const stat = await fs.stat(fileURLToPath(new URL(`../app/fonts/${name}`, import.meta.url)));
+		assert.ok(stat.size > 1000, `${name} must be a real bundled asset`);
+	}
+});
