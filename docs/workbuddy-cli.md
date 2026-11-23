@@ -109,7 +109,7 @@ S1 交付：本文件 + [`src/core/contracts/workbuddy-cli.ts`](../src/core/cont
 | P16 | `--add-dir` 跨目录读取限制 | B+A | `--help` 有 `--add-dir <directories...>`；实际拦截行为待 S2 A 类 | 文档核实 → 故障排查表 |
 | P17 | `-p` 单发遇后台任务的报错行为 | A | P7 环境变量使后台任务降级前台，竞态应被规避；具体报错文案/退出码待 A 类 | 未证实 → 支撑 P7 决策 |
 | P18 | 敏感字段清单复核 | B 源码 | 在 CLI dist 命中 `control_response`、`enterprise_id` / `enterprise-id`；`initialize` 含 token / enterprise id / email 的调研结论保持；日志过滤规则必须覆盖 | 已核实 → 日志过滤规则 |
-| P19 | identity 关联键存在性 | B 源码 | CLI dist 中 `toolUseId` 仅作内部 task/后台工具/权限请求的 `tool_use_id`；`_meta` + `claudecode/toolUseId` 命名空间**不存在**。D10「自定关联键、缺失即 reject」成立，**未被推翻** | 已核实 → D10 / S3 关联键实现 |
+| P19 | identity 关联键存在性 | B 源码 + 运行时 | `claudecode/toolUseId` 命名空间不存在（源码）；但 2026-11-23 登录后真实 `tools/call` 的 `_meta` **含 `workbuddy.ai/messageId`/`requestId`/`conversationId` 等唯一 ULID**（见文末实测）。有会话级 id，但与 stream `tool_use.id`（`call_00_...`）无一一映射 | 已运行时闭环（修正静态推测）→ D10 保持 fail-closed，载体策略待 S4 决策 |
 | P20 | `--tools ""` 生效性机器校验 | A | 同 P5b；`init.tools` 中确实无内置工具待 S3 合成 CLI 机器校验，不依赖文档承诺 | 未证实 → S3 门禁项 |
 
 ### 推翻调研假设的三处（按铁律显式标注）
@@ -132,8 +132,37 @@ S1 交付：本文件 + [`src/core/contracts/workbuddy-cli.ts`](../src/core/cont
 
 **已运行时证实（零额度消耗）**：本机桌面内置 CLI 能以 `--mcp-config` + `--strict-mcp-config` 连上一个最小 MCP server，完成 `initialize` → `notifications/initialized` → `GET` → `tools/list` 全流程，`system/init` 报 `mcp_servers:[{name:probe,status:connected}]`，工具以 `mcp__<server>__<tool>` 前缀注册。用 `--max-turns 0` 时 input/output tokens 均为 0——**发现/握手/工具注册可在推理前完全验证**，为 D4 三级发现、P1 headless、bridge 与 CLI 的握手兼容性提供运行时证据。
 
-**identity 关联键（D10/P19）仍未闭环**：一次真实工具调用尝试因 embedded CLI 报 `Authentication required. Please use /login` 而失败（token 0 消耗），未产生 `tools/call` 报文。静态源码给出强线索但非运行时证据：`toolMetaResolver` 只向下传 `{__session, __runContext, __toolCallId}` 三个 `__` 前缀字段，而 `extractMcpCallSideband` 会剥离所有 `__` 前缀字段后才把剩余部分作为 `_meta` 透传——**暗示 CLI 自主发起的 MCP tools/call 默认不携带可绑定的唯一关联键**。若属实，需调整关联策略（例如把 call id 编码进工具名/参数保留字段），但那属于改契约，须先回写设计文档。
+**identity 关联键（D10/P19）——2026-11-23 已运行时闭环（推翻静态推测）**：安装完整版 `@tencent-ai/codebuddy-code`（v2.185.0）并以官方 `/login` 登录后，跑一次真实工具调用（`mcp__probe__probe_ping`，`fast-model`，`--max-turns 3`），`result.subtype: success`，抓到真实 `tools/call` 报文。其 `params._meta` 含以下字段：
 
-**P11 坐实**：embedded CLI 与桌面登录态不共享（配置根 `~/.workbuddy-ai` vs `~/.workbuddy`），无头推理不可用，除非用户以官方方式单独登录或确认登录态复用方式。这与 adapter 契约测试（合成 CLI，不需账号）不冲突。
+```
+progressToken, modelId,
+workbuddy.ai/conversationId, workbuddy.ai/requestId,
+workbuddy.ai/messageId, workbuddy.ai/userId,
+workbuddy.ai/triggerSource, traceparent, baggage
+```
 
-**对 S5 的影响**：MVP 端到端验收需要真实工具调用，而这依赖登录态 + 关联键两道未闭环项。在此之前不得声称已支持 WorkBuddy CLI；adapter 的 fail-closed 保守设计（D10）保持不变。
+- **结论修正**：先前静态推测「CLI 自主 tools/call 默认不带可绑定唯一关联键」**被运行时证伪**。`_meta` 实际携带多个每次调用唯一的 ULID（`messageId` / `requestId` / `conversationId`），说明 D10 所需的 identity 载体在真实 CLI 上**存在**。
+- **但不可直接照搬**：这些 id 是 conversation/message 级标识，**不是** stream 里 `tool_use.id`（真实流里 tool_use id 形如 `call_00_...`，且本例核心工具调用被 `DeferExecuteTool` 包了一层）。`_meta` 里**没有**与 tool_use id 一一对应的字段。因此「用 `_meta` 某字段直接匹配 stream tool intent 的 unique identity」仍不成立；D10 自定关联键 + fail-closed 的设计**保持**，但载体方向从「怀疑完全没有」改为「有会话级 id 可用，仍需 design-time 决策如何绑定」。属改契约，须先回写设计文档。
+- 详见下文「tools/call 实测」与文档工作空间 `temp/mcp-probe/观测报告.md`。
+
+**P11 坐实并解决**：embedded CLI（headless-only bundle）与桌面登录态不共享；完整版 CLI 经 `/login` 登录后凭据落 `~/.codebuddy`，用干净环境（去掉 AI 会话注入的 `WORKBUDDY_CONFIG_DIR`）可正常推理。这些环境变量注入差异不是代码缺陷，adapter 实机运行需注意 launch 时的环境变量净化。
+
+**对 S5 的影响**：登录态与工具调用已实测可用；关联键有运行时载体但绑定策略仍需设计决策。MVP 端到端验收的前置条件进一步明确，但尚未声称已支持 WorkBuddy CLI。
+
+---
+
+## tools/call 实测（2026-11-23，登录后）
+
+- 环境：完整版 `@tencent-ai/codebuddy-code` v2.185.0，`fast-model`，干净环境，`--max-turns 3`，`mcp-config` 指向本地观测 server。
+- 结果：`tools/call` 成功（returns `pong:hello`），`result.subtype: success`。
+- `tools/call` 完整 `_meta`（两次调用字段一致）：
+  - `progressToken: 2`（MCP 进度令牌）
+  - `modelId: fast-model`
+  - `workbuddy.ai/conversationId` / `requestId` / `messageId`：ULID，会话/请求/消息级唯一
+  - `workbuddy.ai/userId`：账号 uid
+  - `workbuddy.ai/triggerSource: auto`
+  - `traceparent` / `baggage`：W3C trace 传播字段
+- 关键观察：`tool_use.id`（`call_00_...`）未出现在 `_meta`；宿主 stream 里的工具意图 id 与 MCP 请求 `_meta` 之间**没有现成的一一映射**。
+- 设计含义（待 S4/S5 决策，先回写文档再实现）：
+  1. 若要复用 `workbuddy.ai/messageId` 作 identity，需在 stream 侧也能读到同一 messageId 才能绑定——当前 stream 事件未证实带该字段。
+  2. 更稳妥仍是 S3 现有策略：宿主自定关联键注入调用上下文，缺失即 reject。运行时已证明 CLI 会透传非 `__` 前缀的 `_meta` 字段，所以「宿主注入自定义键 → CLI 透传」这条路**在真实 CLI 上可行**（此前仅为静态推测），值得作为 S4 的实测项验证。
