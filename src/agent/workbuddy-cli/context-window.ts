@@ -23,8 +23,10 @@ function validBudget(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-/** Extract an effective budget without guessing from token usage or prices. */
-export function contextWindowFromValue(value: unknown): number | undefined {
+/** Extract an effective budget without guessing from token usage or prices.
+ * When the current model is known, a `modelUsage` entry for a different model
+ * is never borrowed — that would attribute another model's budget to this one. */
+export function contextWindowFromValue(value: unknown, model?: string): number | undefined {
 	if (!value || typeof value !== "object") return undefined;
 	const line = value as RawLine;
 	const meta = line._meta;
@@ -32,15 +34,18 @@ export function contextWindowFromValue(value: unknown): number | undefined {
 	if (fromMeta !== undefined) return fromMeta;
 	const direct = validBudget(line.contextWindow) ?? validBudget(line.usage?.contextWindow);
 	if (direct !== undefined) return direct;
-	for (const entry of Object.values(line.modelUsage ?? {})) {
-		const fromModel = validBudget(entry?.contextWindow);
-		if (fromModel !== undefined) return fromModel;
+	if (!model) {
+		for (const entry of Object.values(line.modelUsage ?? {})) {
+			const fromModel = validBudget(entry?.contextWindow);
+			if (fromModel !== undefined) return fromModel;
+		}
+		return undefined;
 	}
-	return undefined;
+	return validBudget(line.modelUsage?.[model]?.contextWindow);
 }
 
-export function contextWindowFromLine(line: string): number | undefined {
-	try { return contextWindowFromValue(JSON.parse(line)); }
+export function contextWindowFromLine(line: string, model?: string): number | undefined {
+	try { return contextWindowFromValue(JSON.parse(line), model); }
 	catch { return undefined; }
 }
 
@@ -48,12 +53,12 @@ export class WorkBuddyContextWindowProbe {
 	private last: number | undefined;
 	private closed = false;
 
-	constructor(private readonly onWindow: (tokens: number) => void) {}
+	constructor(private readonly onWindow: (tokens: number) => void, private readonly model?: string) {}
 
 	/** Consume one stdout line before normal event parsing. */
 	handle(line: string): void {
 		if (this.closed) return;
-		const tokens = contextWindowFromLine(line);
+		const tokens = contextWindowFromLine(line, this.model);
 		if (tokens === undefined || tokens === this.last) return;
 		this.last = tokens;
 		this.onWindow(tokens);

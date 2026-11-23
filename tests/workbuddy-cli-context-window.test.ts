@@ -17,6 +17,8 @@ test("positive CLI-reported budgets are accepted; usage and zero placeholders ar
 	assert.equal(contextWindowFromValue({ _meta: { "codebuddy.ai/contextWindow": 128_000 } }), 128_000);
 	assert.equal(contextWindowFromValue({ contextWindow: 65_536 }), 65_536);
 	assert.equal(contextWindowFromValue({ usage: { contextWindow: 32_000 } }), 32_000);
+	assert.equal(contextWindowFromValue({ modelUsage: { "fast-model": { contextWindow: 200_000 } } }, "fast-model"), 200_000);
+	assert.equal(contextWindowFromValue({ modelUsage: { "fast-model": { contextWindow: 200_000 } } }, "deep-model"), undefined, "never borrow another model's budget");
 	// Real v2.185.0 observation: contextWindow=0 and contextUsed is usage, not a budget.
 	assert.equal(contextWindowFromLine(JSON.stringify({
 		type: "result",
@@ -32,12 +34,14 @@ test("positive CLI-reported budgets are accepted; usage and zero placeholders ar
 
 test("probe is passive and never turns missing metadata into a prompt or a guess", () => {
 	const windows: number[] = [];
-	const probe = new WorkBuddyContextWindowProbe((tokens) => windows.push(tokens));
+	const probe = new WorkBuddyContextWindowProbe((tokens) => windows.push(tokens), "fast-model");
 	probe.handle(JSON.stringify({ type: "system", subtype: "init", model: "fast-model" }));
 	probe.handle(JSON.stringify({ type: "system", subtype: "usage_update", _meta: { "codebuddy.ai/contextUsed": 42 } }));
 	assert.deepEqual(windows, [], "no control requests, no inferred budget");
 	probe.handle(JSON.stringify({ type: "result", modelUsage: { "fast-model": { contextWindow: 200_000 } } }));
+	probe.handle(JSON.stringify({ type: "result", modelUsage: { "other-model": { contextWindow: 999_000 } } }));
 	probe.handle(JSON.stringify({ type: "result", modelUsage: { "fast-model": { contextWindow: 200_000 } } }));
+	probe.handle(JSON.stringify({ type: "result", modelUsage: { "other-model": { contextWindow: 999_000 } } }));
 	assert.deepEqual(windows, [200_000], "a repeated report does not multiply the budget");
 	probe.close();
 	probe.handle(JSON.stringify({ contextWindow: 999_999 }));

@@ -380,7 +380,7 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		this.contextProbe = new WorkBuddyContextWindowProbe((tokens) => {
 			this.contextWindow = tokens;
 			this.turn.setContextWindow(tokens);
-		});
+		}, turn.getMessage().model);
 	}
 
 	start(stdinLine: string, signal: AbortSignal | undefined): void {
