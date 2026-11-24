@@ -247,3 +247,10 @@ workbuddy.ai/triggerSource, traceparent, baggage
 - 观测 server 在工具定义里注入了 `workbuddy/toolUseId = probe-host-meta-20261124-2036`，但这一次 `tools/call._meta` 的键只有 `progressToken`、`modelId`、`baggage`、`traceparent`、`workbuddy.ai/conversationId`、`workbuddy.ai/requestId`、`workbuddy.ai/messageId`、`workbuddy.ai/triggerSource`；**没有 `workbuddy/toolUseId`**。
 - 结论：CLI 会透传**自己生成的**非 `__` 字段，但不会把 MCP 工具定义里的宿主自定义 `_meta` 键原样带回调用。此前「宿主注入自定义键 → CLI 透传 → bridge 准入」的推断**被运行时证伪**，不能作为 D10 的绑定依据。
 - D10 维持现状：自定关联键 + 缺失即 reject。若要改用 `workbuddy.ai/messageId` 等会话级 id，或改走工具参数携带关联键，都属改契约，必须先回写设计并经老周决策。
+
+### D10 路线 A 实施（2026-11-24）
+
+- 补证据：`脚本/06_验证message_id对应_需先登录.bat` 带 `--include-partial-messages` 跑真实工具调用。`stream_event.message_start.message.id = 01a20da998d574e28757a9dfa33b8192`，与 MCP `tools/call._meta["workbuddy.ai/messageId"]` 完全一致；同一条 assistant 消息里是 `DeferExecuteTool` 调 `probe_ping`。`error_during_execution` 仅为 `Max turns (2) exceeded`，工具调用本身完成。
+- 实现：`cli-events.ts` 的 `messageStart` 保留 CLI message id；`stream.ts` 给每个 `tool_use` 记录所属 message id，MCP 请求按 message id + name + arguments 匹配；匹配成功后把排队 MCP 调用重绑到 `tool_use.id`，保证工具结果与 held-child 续轮仍按 Pi call id 路由。bridge 新增 `WORKBUDDY_IDENTITY_KEY = "workbuddy.ai/messageId"`，仅在真实 WorkBuddy 启动路径传入；`DEFAULT_IDENTITY_KEY = "workbuddy/toolUseId"` 保留给合成/旧路径，identity key 仍可注入。
+- 边界：缺 id、错 id、重复 id 仍 fail closed；同消息多工具共享 message id 时仍受重复 id 拒绝，不静默放行；`workbuddy.ai/*` 是内部命名空间，CLI 升级后若不再匹配，自动退回拒绝，不猜测。
+- 验证：105 项 WorkBuddy CLI 测试 + 2 项新增 identity 测试全绿；影响面 275 项全绿；typecheck 0、lint 0 error（1 既有 warning）；清掉会话 shim 变量后 `next build` 成功。

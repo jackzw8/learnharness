@@ -30,7 +30,7 @@ import { WorkBuddyContextWindowProbe } from "./context-window.ts";
 import { addWorkBuddyLiveProcess, getWorkBuddyLiveProcess, removeWorkBuddyLiveProcess, type WorkBuddyLiveProcess } from "./live-processes.ts";
 import { configurationForWorkBuddyReuse, conversationForWorkBuddyReuse } from "./reuse-context.ts";
 import { toCliInput, toStreamJsonLine } from "./transcript.ts";
-import { BRIDGE_SERVER_NAME, createToolBridge, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
+import { BRIDGE_SERVER_NAME, WORKBUDDY_IDENTITY_KEY, createToolBridge, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 
 type RunOptions = { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal };
@@ -127,6 +127,9 @@ class WorkBuddyTurn {
 	private readonly toolBlocks = new Map<number, ToolCall>();
 	/** Tool intents seen on the stream. Only admitted after MCP triple-match. */
 	private readonly intents: ToolCall[] = [];
+	/** D10 route A: CLI message id carried alongside each tool_use intent. */
+	private readonly intentIdentities = new Map<string, string | undefined>();
+	private currentMessageId: string | undefined;
 	/** The current message called a harness tool by its bare name; CLI rejects it. */
 	skippedBareCall = false;
 	started = false;
@@ -145,6 +148,7 @@ class WorkBuddyTurn {
 		switch (event.type) {
 			case "messageStart":
 				this.skippedBareCall = false;
+				this.currentMessageId = event.messageId;
 				this.updateUsage(event.usage);
 				this.start();
 				return;
@@ -202,6 +206,8 @@ class WorkBuddyTurn {
 
 	get waitingForAdmission(): boolean { return !this.finished && this.output.stopReason === "toolUse"; }
 	getIntents(): readonly ToolCall[] { return this.intents; }
+	/** Identity carried by the CLI for a streamed tool intent (route A: message id). */
+	getIntentIdentity(toolUseId: string): string | undefined { return this.intentIdentities.get(toolUseId); }
 	getMessage(): AssistantMessage { return this.output; }
 	setContextWindow(tokens: number): void {
 		if (!this.finished && Number.isSafeInteger(tokens) && tokens > 0) this.output.cliContextWindow = tokens;
@@ -288,6 +294,7 @@ class WorkBuddyTurn {
 				Object.assign(block, parseToolCallArguments(this.partialJson.get(index) ?? ""));
 				this.partialJson.delete(index);
 				this.toolBlocks.delete(index);
+				this.intentIdentities.set(block.id, this.currentMessageId);
 				this.intents.push(block);
 				return;
 		}
@@ -462,7 +469,11 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		this.cancelledIds.add(call.id);
 		// Already admitted work belongs to the host and cannot be undone. A
 		// queued request must never become executable after cancellation.
-		this.sourceCalls = this.sourceCalls.filter((intent) => intent.id !== call.id);
+		// Before admission `call.id` is the CLI identity; after admission it is
+		// the tool_use id. Check both so either state cancels the right intent.
+		const identity = call.identity ?? call.id;
+		this.sourceCalls = this.sourceCalls.filter((intent) =>
+			intent.id !== call.id && this.turn.getIntentIdentity(intent.id) !== identity);
 	}
 
 	/** Only authenticated MCP requests, never stdout intent alone, admit side effects. */
@@ -472,16 +483,23 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		if (pending.length === 0) return;
 		const calls: ToolCall[] = [];
 		for (const call of pending) {
-			const intent = this.sourceCalls.find((candidate) => candidate.id === call.id);
+			// Route A: the MCP identity is the CLI message id; legacy/synthetic
+			// CLIs may still use the tool_use id itself as identity.
+			const intent = this.sourceCalls.find((candidate) =>
+				candidate.id === call.id || this.turn.getIntentIdentity(candidate.id) === call.id);
 			if (!intent || intent.name !== call.name || !isDeepStrictEqual(intent.arguments, call.arguments)) {
 				this.fail("WorkBuddy CLI compatibility error: MCP call does not match its streamed tool intent");
 				return;
 			}
+			// Rebind the queued MCP call to the streamed tool_use id so tool
+			// results and held-child continuation route by the Pi call id.
+			call.identity = call.id;
+			call.id = intent.id;
 			calls.push(intent);
 		}
-		this.sourceCalls = this.sourceCalls.filter((call) => !pending.some((admitted) => admitted.id === call.id));
+		this.sourceCalls = this.sourceCalls.filter((call) => !calls.some((admitted) => admitted.id === call.id));
 		this.admitted = pending;
-		this.toolCallIds = pending.map((call) => call.id);
+		this.toolCallIds = calls.map((call) => call.id);
 		this.turn.admit(calls);
 		this.conversation.push(...structuredClone(conversationForWorkBuddyReuse([this.turn.getMessage()])));
 		if (this.sessionId) addWorkBuddyLiveProcess(this);
@@ -595,7 +613,7 @@ async function startProcess(
 		onCall: () => processObj?.flushAdmissions(),
 		onError: (error) => processObj?.fail(error.message),
 		onCancel: (call) => processObj?.cancelCall(call),
-	});
+	}, WORKBUDDY_IDENTITY_KEY);
 	let files: TurnFiles;
 	try {
 		files = await createTurnFiles(input.systemPrompt, bridge.mcpConfig);

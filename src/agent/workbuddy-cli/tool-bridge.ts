@@ -21,15 +21,16 @@ const LOOPBACK_HOST = "127.0.0.1";
 const TOKEN_BYTES = 32;
 
 /**
- * D10/P19: CodeBuddy has no verified `_meta["claudecode/toolUseId"]`. The host
- * defines its own identity key (MCP `_meta` is $loose, so extra keys survive
- * schema validation). Missing/blank/duplicate identity is always rejected; there
- * is never a name+args fallback. The key is injectable so a discovered CLI-side
- * equivalent can be swapped in without touching the matching logic.
+ * D10/P19: this bridge accepts an injectable identity key. Synthetic tests and
+ * the legacy host-injected path use `workbuddy/toolUseId`; the real CLI path
+ * uses the CLI-generated `workbuddy.ai/messageId` (route A). Missing/blank/
+ * duplicate identity is always rejected; there is never a name+args fallback.
  */
 export const DEFAULT_IDENTITY_KEY = "workbuddy/toolUseId";
+/** D10 route A: CLI-generated, message-scoped id observed on both stream and MCP _meta. */
+export const WORKBUDDY_IDENTITY_KEY = "workbuddy.ai/messageId";
 
-export type PendingToolCall = { id: string; name: string; arguments: JsonObject };
+export type PendingToolCall = { id: string; name: string; arguments: JsonObject; identity?: string };
 
 type BridgeCallbacks = { onCall(): void; onError(error: Error): void; onCancel?(call: PendingToolCall): void };
 

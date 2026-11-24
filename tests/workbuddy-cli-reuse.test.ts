@@ -37,14 +37,14 @@ const SESSION = "reuse-session";
 
 const zeroUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const ev = {
-	start: () => JSON.stringify({ type: "stream_event", event: { type: "message_start", message: { usage: {} } } }),
+	start: (messageId = "msg_1") => JSON.stringify({ type: "stream_event", event: { type: "message_start", message: { id: messageId, usage: {} } } }),
 	toolStart: (id: string) => JSON.stringify({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name: "mcp__learnharness__read" } } }),
 	toolInput: (json: string) => JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: json } } }),
 	blockStop: () => JSON.stringify({ type: "stream_event", event: { type: "content_block_stop", index: 0 } }),
 	delta: (reason: string) => JSON.stringify({ type: "stream_event", event: { type: "message_delta", delta: { stop_reason: reason }, usage: {} } }),
 	stop: () => JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
 };
-const toolScenario = [ev.start(), ev.toolStart("tu_1"), ev.toolInput('{"path":"/x"}'), ev.blockStop(), ev.delta("tool_use"), ev.stop(), '{"fake":"hold"}'];
+const toolScenario = [ev.start("msg_1"), ev.toolStart("tu_1"), ev.toolInput('{"path":"/x"}'), ev.blockStop(), ev.delta("tool_use"), ev.stop(), '{"fake":"hold"}'];
 
 function fakeProcess(owner: symbol, sessionId: string | undefined, kill: () => void = () => {}): WorkBuddyLiveProcess {
 	return { owner, sessionId, toolCallIds: ["tu_1"], kill };
@@ -169,7 +169,7 @@ async function admitOnce(harness: Harness, t: TestContext): Promise<Client> {
 	const stream = harness.ask({ sessionId: SESSION });
 	const client = await connect(harness.configUrl, harness.configAuth);
 	t.after(() => client.close());
-	client.callTool({ name: "read", arguments: { path: "/x" }, _meta: { "workbuddy/toolUseId": "tu_1" } }).catch(() => {});
+	client.callTool({ name: "read", arguments: { path: "/x" }, _meta: { "workbuddy.ai/messageId": "msg_1" } }).catch(() => {});
 	const events = await collect(stream);
 	assert.equal(events.filter((event) => event.type === "toolcall_end").length, 1);
 	return client;
@@ -215,7 +215,7 @@ test("a late compatibility failure is reported to the continuation, never hidden
 	const client = await admitOnce(harness, t);
 	// Duplicate identity is rejected by the bridge after this turn was admitted.
 	// The next compatible turn must surface the failure instead of replaying.
-	client.callTool({ name: "read", arguments: { path: "/x" }, _meta: { "workbuddy/toolUseId": "tu_1" } }).catch(() => {});
+	client.callTool({ name: "read", arguments: { path: "/x" }, _meta: { "workbuddy.ai/messageId": "msg_1" } }).catch(() => {});
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	const events = await collect(harness.resume({ sessionId: SESSION }));
 	const error = events.find((event) => event.type === "error") as { error?: { errorMessage?: string } } | undefined;

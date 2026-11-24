@@ -26,7 +26,7 @@ const MODEL = WORKBUDDY_CLI_MODELS[0]!;
 const READ_TOOL = { name: "read", description: "Read a file", parameters: Type.Object({ path: Type.String() }) };
 
 const ev = {
-	start: () => JSON.stringify({ type: "stream_event", event: { type: "message_start", message: { usage: {} } } }),
+	start: (messageId = "msg_1") => JSON.stringify({ type: "stream_event", event: { type: "message_start", message: { id: messageId, usage: {} } } }),
 	toolStart: (id: string) => JSON.stringify({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name: "mcp__learnharness__read" } } }),
 	toolInput: (json: string) => JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: json } } }),
 	blockStop: () => JSON.stringify({ type: "stream_event", event: { type: "content_block_stop", index: 0 } }),
@@ -94,7 +94,7 @@ async function connect(harness: Harness, auth = harness.mcpConfigAuth()): Promis
 function toolScenario(id = "tu_1", args = '{"path":"/x"}', extra: string[] = []): string[] {
 	// Hold the synthetic CLI alive after message_stop so the bridge stays open
 	// while the test sends its MCP request (a real CLI waits for tool results).
-	return [ev.start(), ev.toolStart(id), ev.toolInput(args), ev.blockStop(), ev.delta("tool_use"), ev.stop(), ...extra, '{"fake":"hold"}'];
+	return [ev.start("msg_1"), ev.toolStart(id), ev.toolInput(args), ev.blockStop(), ev.delta("tool_use"), ev.stop(), ...extra, '{"fake":"hold"}'];
 }
 
 async function collect(stream: AssistantMessageEventStream): Promise<AssistantMessageEvent[]> {
@@ -107,7 +107,7 @@ test("triple-matched MCP request admits the tool call to Pi", async (t) => {
 	const harness = startTurn(t, toolScenario());
 	const client = await connect(harness);
 	t.after(() => client.close());
-	client.callTool({ name: "read", arguments: { path: "/x" }, _meta: { "workbuddy/toolUseId": "tu_1" } }).catch(() => {});
+	client.callTool({ name: "read", arguments: { path: "/x" }, _meta: { "workbuddy.ai/messageId": "msg_1" } }).catch(() => {});
 	// The CLI holds after message_stop; the MCP call triggers admission.
 	const events = await collect(harness.stream);
 	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 1);
@@ -120,7 +120,7 @@ test("arguments mismatch fails closed — no tool execution", async (t) => {
 	const harness = startTurn(t, toolScenario("tu_1", '{"path":"/x"}'));
 	const client = await connect(harness);
 	t.after(() => client.close());
-	client.callTool({ name: "read", arguments: { path: "/TAMPERED" }, _meta: { "workbuddy/toolUseId": "tu_1" } }).catch(() => {});
+	client.callTool({ name: "read", arguments: { path: "/TAMPERED" }, _meta: { "workbuddy.ai/messageId": "msg_1" } }).catch(() => {});
 	const events = await collect(harness.stream);
 	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 0);
 	assert.ok(events.some((e) => e.type === "error"), "mismatch must fail closed with an error");
@@ -130,7 +130,7 @@ test("identity mismatch fails closed", async (t) => {
 	const harness = startTurn(t, toolScenario("tu_1", '{"path":"/x"}'));
 	const client = await connect(harness);
 	t.after(() => client.close());
-	client.callTool({ name: "read", arguments: { path: "/x" }, _meta: { "workbuddy/toolUseId": "different-id" } }).catch(() => {});
+	client.callTool({ name: "read", arguments: { path: "/x" }, _meta: { "workbuddy.ai/messageId": "different-id" } }).catch(() => {});
 	const events = await collect(harness.stream);
 	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 0);
 	assert.ok(events.some((e) => e.type === "error"));
@@ -153,7 +153,7 @@ test("duplicate ids in one stream batch fail closed", async (t) => {
 	const harness = startTurn(t, duplicate);
 	const client = await connect(harness);
 	t.after(() => client.close());
-	client.callTool({ name: "read", arguments: { path: "/a" }, _meta: { "workbuddy/toolUseId": "dup" } }).catch(() => {});
+	client.callTool({ name: "read", arguments: { path: "/a" }, _meta: { "workbuddy.ai/messageId": "dup" } }).catch(() => {});
 	const events = await collect(harness.stream);
 	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 0);
 	assert.ok(events.some((e) => e.type === "error"));

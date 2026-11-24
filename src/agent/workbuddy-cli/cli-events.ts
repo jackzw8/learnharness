@@ -5,7 +5,7 @@ export type CliUsage = Partial<Pick<Usage, "input" | "output" | "cacheRead" | "c
 export type CliBlock = { type: "text" } | { type: "thinking" } | { type: "toolUse"; id: string; name: string };
 
 export type CliEvent =
-	| { type: "messageStart"; usage: CliUsage }
+	| { type: "messageStart"; usage: CliUsage; messageId?: string }
 	| { type: "blockStart"; index: number; block: CliBlock }
 	| { type: "textDelta"; index: number; text: string }
 	| { type: "thinkingDelta"; index: number; thinking: string }
@@ -39,7 +39,7 @@ type RawDelta = {
 type RawStreamEvent = {
 	type?: string;
 	index?: number;
-	message?: { usage?: RawUsage };
+	message?: { usage?: RawUsage; id?: string };
 	content_block?: RawContentBlock;
 	delta?: RawDelta;
 	usage?: RawUsage;
@@ -92,7 +92,7 @@ function parseDelta(index: number, delta: RawDelta): CliEvent | null {
 function parseStreamEvent(event: RawStreamEvent): CliEvent | null {
 	switch (event.type) {
 		case "message_start":
-			return { type: "messageStart", usage: toUsage(event.message?.usage ?? {}) };
+			return { type: "messageStart", usage: toUsage(event.message?.usage ?? {}), messageId: event.message?.id };
 		case "message_delta":
 			return { type: "messageDelta", stopReason: event.delta?.stop_reason ?? null, usage: toUsage(event.usage ?? {}) };
 		case "message_stop":
