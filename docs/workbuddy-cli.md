@@ -239,3 +239,10 @@ workbuddy.ai/triggerSource, traceparent, baggage
 - **现在不提交整包 WorkBuddy adapter proposal**：上游已有 claude-code external CLI 路径，且 #490 正在定义 native provider 边界；整包提案冲突面和维护成本都高。
 - 若 #490 进入正式评审，可提一个最小提案：允许 native provider 工厂在 opt-in 下注册，并明确 unpriced / unknown-window 语义；WorkBuddy 作为参考实现，不把 MCP 准入、held child、字体本地化等自用细节塞进上游。
 - rebase 到 upstream/main 是独立决策，需老周点头；文本冲突虽为 0，但功能回归风险非零，执行时要跑完整 S5/S6 门禁。
+
+### 自定义 `_meta` 透传实测状态（2026-11-24）
+
+- **未完成，未取得运行时结论**。第一次在 WorkBuddy 会话内运行，环境注入 `CODEBUDDY_FORCE_HEADLESS_BUNDLE=1` 把完整版 CLI 切回无登录态 headless bundle，输出 `Authentication required`，`tools/call` 次数 0、`total_cost_usd: 0`。
+- 第二次用最小环境变量重跑，沙箱拒绝读取 `CodeBuddyExtension/Data/Public/auth` 认证目录并拦截 `reg.exe`；命令被安全策略终止，未发生模型调用。不是 11140，不重试、不换号。
+- 已准备会话外验证脚本 `脚本/05_观测自定义meta透传_需先登录.bat`：MCP 工具定义注入 `workbuddy/toolUseId = probe-host-meta-20261124-2036`，双击后看 `temp/mcp-probe/captured-meta.jsonl` 的 `tools/call.metaKeys`。
+- D10 维持现状：自定关联键 + 缺失即 reject；是否改用透传键属改契约，须先回写设计。
