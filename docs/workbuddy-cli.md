@@ -170,7 +170,7 @@ workbuddy.ai/triggerSource, traceparent, baggage
 - 关键观察：`tool_use.id`（`call_00_...`）未出现在 `_meta`；宿主 stream 里的工具意图 id 与 MCP 请求 `_meta` 之间**没有现成的一一映射**。
 - 设计含义（待 S4/S5 决策，先回写文档再实现）：
   1. 若要复用 `workbuddy.ai/messageId` 作 identity，需在 stream 侧也能读到同一 messageId 才能绑定——当前 stream 事件未证实带该字段。
-  2. 更稳妥仍是 S3 现有策略：宿主自定关联键注入调用上下文，缺失即 reject。运行时已证明 CLI 会透传非 `__` 前缀的 `_meta` 字段，所以「宿主注入自定义键 → CLI 透传」这条路**在真实 CLI 上可行**（此前仅为静态推测），值得作为 S4 的实测项验证。
+  2. 更稳妥仍是 S3 现有策略：宿主自定关联键注入调用上下文，缺失即 reject。运行时已证明 CLI **会透传它自己生成的**非 `__` 字段（`workbuddy.ai/*`、`traceparent`、`baggage`），但 2026-11-24 会话外实测证明：**MCP 工具定义里的宿主自定义 `_meta` 键不会被 CLI 原样带回 `tools/call._meta`**。因此「宿主注入自定义键 → CLI 透传」这条推断被证伪，不能作为 D10 的绑定依据。
 
 ---
 
@@ -240,9 +240,10 @@ workbuddy.ai/triggerSource, traceparent, baggage
 - 若 #490 进入正式评审，可提一个最小提案：允许 native provider 工厂在 opt-in 下注册，并明确 unpriced / unknown-window 语义；WorkBuddy 作为参考实现，不把 MCP 准入、held child、字体本地化等自用细节塞进上游。
 - rebase 到 upstream/main 是独立决策，需老周点头；文本冲突虽为 0，但功能回归风险非零，执行时要跑完整 S5/S6 门禁。
 
-### 自定义 `_meta` 透传实测状态（2026-11-24）
+### 自定义 `_meta` 透传实测状态（2026-11-24，已定论：不具可行性）
 
-- **未完成，未取得运行时结论**。第一次在 WorkBuddy 会话内运行，环境注入 `CODEBUDDY_FORCE_HEADLESS_BUNDLE=1` 把完整版 CLI 切回无登录态 headless bundle，输出 `Authentication required`，`tools/call` 次数 0、`total_cost_usd: 0`。
-- 第二次用最小环境变量重跑，沙箱拒绝读取 `CodeBuddyExtension/Data/Public/auth` 认证目录并拦截 `reg.exe`；命令被安全策略终止，未发生模型调用。不是 11140，不重试、不换号。
-- 已准备会话外验证脚本 `脚本/05_观测自定义meta透传_需先登录.bat`：MCP 工具定义注入 `workbuddy/toolUseId = probe-host-meta-20261124-2036`，双击后看 `temp/mcp-probe/captured-meta.jsonl` 的 `tools/call.metaKeys`。
-- D10 维持现状：自定关联键 + 缺失即 reject；是否改用透传键属改契约，须先回写设计。
+- 会话内两次前置尝试均未取得结论：第一次环境注入 `CODEBUDDY_FORCE_HEADLESS_BUNDLE=1`，CLI 回退 headless bundle 报 `Authentication required`，`tools/call` 0；第二次最小环境被沙箱拒绝读取认证目录并拦截 `reg.exe`，未发生模型调用。不是 11140，不重试、不换号。
+- 老周在 WorkBuddy 会话外双击 `脚本/05_观测自定义meta透传_需先登录.bat` 完成实测：`captured-meta.jsonl` 记录到 **1 次** `tools/call`（`probe_ping`，`value=meta-check`）。
+- 观测 server 在工具定义里注入了 `workbuddy/toolUseId = probe-host-meta-20261124-2036`，但这一次 `tools/call._meta` 的键只有 `progressToken`、`modelId`、`baggage`、`traceparent`、`workbuddy.ai/conversationId`、`workbuddy.ai/requestId`、`workbuddy.ai/messageId`、`workbuddy.ai/triggerSource`；**没有 `workbuddy/toolUseId`**。
+- 结论：CLI 会透传**自己生成的**非 `__` 字段，但不会把 MCP 工具定义里的宿主自定义 `_meta` 键原样带回调用。此前「宿主注入自定义键 → CLI 透传 → bridge 准入」的推断**被运行时证伪**，不能作为 D10 的绑定依据。
+- D10 维持现状：自定关联键 + 缺失即 reject。若要改用 `workbuddy.ai/messageId` 等会话级 id，或改走工具参数携带关联键，都属改契约，必须先回写设计并经老周决策。
