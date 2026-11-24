@@ -254,3 +254,9 @@ workbuddy.ai/triggerSource, traceparent, baggage
 - 实现：`cli-events.ts` 的 `messageStart` 保留 CLI message id；`stream.ts` 给每个 `tool_use` 记录所属 message id，MCP 请求按 message id + name + arguments 匹配；匹配成功后把排队 MCP 调用重绑到 `tool_use.id`，保证工具结果与 held-child 续轮仍按 Pi call id 路由。bridge 新增 `WORKBUDDY_IDENTITY_KEY = "workbuddy.ai/messageId"`，仅在真实 WorkBuddy 启动路径传入；`DEFAULT_IDENTITY_KEY = "workbuddy/toolUseId"` 保留给合成/旧路径，identity key 仍可注入。
 - 边界：缺 id、错 id、重复 id 仍 fail closed；同消息多工具共享 message id 时仍受重复 id 拒绝，不静默放行；`workbuddy.ai/*` 是内部命名空间，CLI 升级后若不再匹配，自动退回拒绝，不猜测。
 - 验证：105 项 WorkBuddy CLI 测试 + 2 项新增 identity 测试全绿；影响面 275 项全绿；typecheck 0、lint 0 error（1 既有 warning）；清掉会话 shim 变量后 `next build` 成功。
+
+---
+
+## 交付归档状态（2026-11-24）
+
+老周确认交付归档。S1–S6 与 G6 全部闭环；代码基线 `feat/workbuddy-cli-s6` HEAD `e4330b75`。D10 路线 A 已实施，fail-closed 不变。合规形态为仅自用，不分发/托管。未 rebase、未打 tag；后续动作（rebase、真账号端到端工具调用）需另行决定。
