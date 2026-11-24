@@ -2,7 +2,7 @@
 
 LearnHarness 可以把本机已安装的 **WorkBuddy / CodeBuddy CLI** 当作 External CLI 模型提供方。CLI 自己拥有认证、路由、模型访问与计费；LearnHarness 只发现、启动、解析该进程，不接管登录，也**不保证订阅额度可用**。本引擎同样 opt-in 默认关。
 
-> 本文是 S1「契约与实测」阶段的产出：把《LearnHarness-WorkBuddy-CLI-接入调研.md》及项目文档《…解决方案.md》《…MCP-Admission详解.md》《…风险详解》中「需实测 / 未证实」项固化为有结论的 checklist。所有结论的取证方式、证据等级与边界见 §实测结论。行为代码（adapter 实现）不在本阶段落地。
+> 本文从 S1「契约与实测」checklist 起，S2–S6 逐阶段回写：把《LearnHarness-WorkBuddy-CLI-接入调研.md》及项目文档《…解决方案.md》《…MCP-Admission详解.md》《…风险详解》中「需实测 / 未证实」项固化为有结论的记录。所有结论的取证方式、证据等级与边界见 §实测结论；实现入口见 §Maintainer entry points。
 
 ## Set up
 
@@ -53,16 +53,21 @@ token 来自 CLI stream usage，阶段事件与终态 usage 去重累加；积�
 | MCP identity / admission 报错 | 检查内置工具是否真的被 `--tools ""` 关闭、identity 是否随请求携带；**不要绕过 bridge 校验**。 |
 | 登录态不共享（桌面内置 CLI 无头报 `Authentication required`） | 走 PATH 中已登录的 CLI，或在 server 的 OS 用户下单独登录；见风险。 |
 | 无上下文上限/无美元估算 | 缺失预算元数据或 CLI 自有计费，不是零用量。 |
+| 状态接口 403 | `GET /api/workbuddy-cli` 需要同源、`x-learnharness-workbuddy-cli: 1`、opt-in 已开；它不查认证与配额，也不是登录入口。 |
+| 开关后模型菜单不刷新 | S5 已让 `workbuddyCli` 写入触发模型目录重新拉取；若仍为空，确认 CLI 发现成功（只在设置里打开开关不会安装 CLI）。 |
+| 工具调用在 admitted 后失败 | 不能静默重放：失败进入 `pendingError` 并下轮上报；检查 `_meta` 的宿主自定 identity 是否透传。 |
+| `next build` 卡在 `next.config.ts` 后无输出 | AI 会话注入的 `NODE_OPTIONS` safe-delete shim 会拦截 `.next` 清理；只在构建子进程里 `env -u NODE_OPTIONS -u CODEBUDDY_SAFE_DELETE_* -u BASH_ENV`，不要改全局安全设置。 |
+| 构建报 `socket hang up` / font retry | S5 已改 `next/font/local`，字体随仓库分发；若再出现，说明有人回退到 `next/font/google` 或代理被重新引入。 |
 
 ## 风险
 
 - **账号合规**：11128 请求层、11140 账号层均来自社区抓包、无官方错误码文档；真 CLI 路线只绕开客户端指纹层，11140 照样生效。不做失败自动换号、不做激进重试、不做账号池；触发 11140 立即停测、不重试、切回 provider API key / 本地模型。
 - **AGPL-3.0**：D7 定稿仅自用，不分发/不托管；如日后公开 fork 或提供远程服务，须先完成 §5/§6/§13 义务（保留 LICENSE、显著声明修改、随附/提供 Corresponding Source）。
-- **identity 关联键（D10）**：CodeBuddy 侧未发现 `_meta["claudecode/toolUseId"]` 等价载体（见 P19），自定关联键、缺失即 reject。
+- **identity 关联键（D10）**：静态检查未发现 Claude Code 的 `_meta["claudecode/toolUseId"]` 等价键；登录后真 `tools/call` 实测发现 `workbuddy.ai/messageId` 等唯一 ULID，但与 stream `tool_use.id` 无一一映射。宿主自定关联键 + 缺失即 reject 保持不变；改绑定载体属改契约，先回写设计。
 
 ## Maintainer entry points
 
-S1 交付：本文件 + [`src/core/contracts/workbuddy-cli.ts`](../src/core/contracts/workbuddy-cli.ts)。S2 起实现 `src/agent/workbuddy-cli/`（发现/启动、stream 适配、MCP 准入、复用、重放、上下文），并在 `models.ts` 注册、在 settings/UI 加 opt-in。测试沿用合成 CLI + 合成 MCP，不依赖真实账号。
+契约：[`src/core/contracts/workbuddy-cli.ts`](../src/core/contracts/workbuddy-cli.ts)；实现在 `src/agent/workbuddy-cli/`（发现/启动、stream 适配、MCP 准入、复用、重放、上下文）；接入面在 `src/agent/models.ts`、`src/core/settings.ts`、`src/server/workbuddy-cli{,-config}.ts`、`app/api/workbuddy-cli/route.ts`、`components/settings/workbuddy-cli-status.tsx`。测试沿用合成 CLI + 合成 MCP，不依赖真实账号；真 CLI 观测只做只读/零额度握手，登录后实测需单独授权。
 
 ---
 
@@ -190,3 +195,47 @@ workbuddy.ai/triggerSource, traceparent, baggage
 - `app/layout.tsx` 改用 `next/font/local`，JetBrains Mono 与 Source Sans 3 的 latin 可变字体及 OFL 许可证随仓库分发；构建期不再请求 Google Fonts，绕开国内代理对字体下载的不稳定。
 - 测试：新增 `workbuddy-cli-opt-in / status-http / status-ui / harness` 四组 + provider 注册/settings-body 用例；30 项 S5 新测试全绿，505 项影响面回归中 5 项为已知 Windows 基线失败（路径 / SIGTERM / 无扩展名 claude 二进制）。typecheck 0、lint 0 error / 1 既有 warning。
 - 构建验证已通过：清掉会话注入的 `NODE_OPTIONS` 与 safe-delete 相关变量后，`npx next build` 用时 1m41s 成功（Turbopack 编译 26.1s、TypeScript 43s、静态页 714ms），路由表含 `/api/workbuddy-cli`；仅有 2 条既有 tracing warning（headless 浏览器 spawn、PDF 动态文件读取），与 S5 无关。
+
+---
+
+## S6 合规形态与降级路径（2026-11-24）
+
+### 合规形态（D7/D9 已定稿）
+
+- 当前形态：**仅自用**。保留仓库根 `LICENSE`（AGPL-3.0），**不分发、不托管、不共享账号、不做账号池、不做失败自动换号/激进重试**。
+- 因为未触发 AGPL 的分发/托管场景，暂不改 package metadata、不加 NOTICE；若日后公开 fork 或提供远程服务，须先完成 AGPL §5/§6/§13：保留 LICENSE、显著声明修改、随附或提供 Corresponding Source、在 §13 显著位置提供修改版源码入口。
+- 触发 **11140**（账号层限制）时立即停止真账号操作，不重试、不换号；记录现象但不记凭据，切回 provider API key / 本地模型，必要时走官方申诉。
+
+### 降级路径
+
+1. 在 **Settings → Providers → External CLI → WorkBuddy CLI** 关闭 opt-in；只阻止新请求，不登出 CLI、不打断已准入轮次。
+2. 在模型选择里切回任一 provider API key 模型、自定义 OpenAI 兼容端点或本地模型；已保存但暂时不可用的 WorkBuddy 模型引用保留为可修复状态，不会被静默删除。
+3. 若 `Check again` 显示 not-found / update-required，先修复安装/版本再重新开启；版本探针只代表安装状态，不代表账号可用。
+4. 若上游 CLI 接口变动导致 stream 解析或 MCP 准入失败，adapter 继续 fail closed；不要用 stdout-only 执行、name+args 降级匹配或 `--resume` 绕过。
+5. 真 CLI 自定义 `_meta` 透传实测（宿主注入键 → CLI 透传 → bridge 准入）会消耗少量额度，未授权前不执行；D10 维持自定关联键 + 缺失即 reject。
+
+---
+
+## S6 上游 proposal 与 rebase 评估（2026-11-24）
+
+### rebase 冲突面
+
+- 以 `git merge-base HEAD upstream/main`（`cb25c8e`）为基准：本地分支领先 **12** 个提交，落后上游 **117** 个提交；本地改动 **60** 个文件，上游改动 **227** 个文件。
+- 两边都改过的文件只有 7 个：`components/model-catalog.ts`、`src/agent/models.ts`、`src/core/index.ts`、`src/core/settings.ts`、`src/server/index.ts`、`src/server/model-catalog.ts`、`src/server/settings-body.ts`。WorkBuddy 侧这些改动都是小段追加（1–14 行），上游在同类文件里的改动更大（native provider / subscription / settings 分区扩展）。
+- `git merge-tree --write-tree HEAD upstream/main` 未报冲突，说明**文本层面可以干净合并**；但共享文件功能语义有交叉，rebase 后必须重跑 S5/S6 测试与 build，不能只信无冲突。
+- 当前 fork 的 `origin` 是 `jackzw8/learnharness`，`upstream` 指向 `amosblomqvist/learnharness`（S6 新增 remote，只用于评估，不改变交付分支）。
+
+### 上游提案现状（2026-11-24 查询）
+
+| 入口 | 状态 | 与本项目关系 | 结论 |
+| --- | --- | --- | --- |
+| [#13](https://github.com/amosblomqvist/learnharness/pull/13) native subscription connections and custom providers | PR Open，无审查，2026-10-25 后未更新 | provider 扩展强相关，外部 CLI 弱相关；上游 main 已有 subscription/custom provider 文件，议题本身未合并 | 不向其塞 WorkBuddy CLI；订阅/凭据与本项目边界不同 |
+| [#569](https://github.com/amosblomqvist/learnharness/issues/569) custom providers | Issue Open，无评论，诉求是 DeepAI / 自定义 provider | 只要求 API key/端点层自定义，不是 CLI 进程 | 关联弱 |
+| [#392](https://github.com/amosblomqvist/learnharness/pull/392) multiple custom OpenAI-compatible endpoints | PR Open，无评论 | 多端点 + 凭据隔离，仍是 OpenAI 兼容 HTTP 协议 | 对降级路径有用，但不是 WorkBuddy 准入方案 |
+| [#490](https://github.com/amosblomqvist/learnharness/pull/490) trusted native Pi provider modules | Draft PR，无评论 | **最接近**：server 端 opt-in native provider 模块接缝、unpriced 默认、保存引用保留、生产构建禁用私有 manifest | 先观察/评论，等它定形；若被接纳，WorkBuddy 可作为 native provider 示例，而不是另起一套注册机制 |
+
+### 建议
+
+- **现在不提交整包 WorkBuddy adapter proposal**：上游已有 claude-code external CLI 路径，且 #490 正在定义 native provider 边界；整包提案冲突面和维护成本都高。
+- 若 #490 进入正式评审，可提一个最小提案：允许 native provider 工厂在 opt-in 下注册，并明确 unpriced / unknown-window 语义；WorkBuddy 作为参考实现，不把 MCP 准入、held child、字体本地化等自用细节塞进上游。
+- rebase 到 upstream/main 是独立决策，需老周点头；文本冲突虽为 0，但功能回归风险非零，执行时要跑完整 S5/S6 门禁。
