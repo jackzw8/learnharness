@@ -22,6 +22,7 @@ import {
 	toEffort,
 	toWorkBuddyArgs,
 	toWorkBuddyEnv,
+	unwrapDeferredTool,
 	withMcpToolNaming,
 } from "../src/agent/workbuddy-cli/stream.ts";
 import { WORKBUDDY_CLI_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
@@ -143,6 +144,54 @@ test("tool_use intent stays pending (no stdout-only execution) until aborted", a
 
 	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 0, "no tool execution without admission");
 	assert.ok(events.some((e) => e.type === "error"), "abort ends the pending turn as an error");
+});
+
+test("unwrapDeferredTool unwraps a valid learnharness wrapper", () => {
+	const real = unwrapDeferredTool({ toolName: "mcp__learnharness__ask_user_question", params: { question: "why?", options: [] } });
+	assert.deepEqual(real, { name: "ask_user_question", arguments: { question: "why?", options: [] } });
+});
+
+test("unwrapDeferredTool fails closed on foreign, bare, or malformed wrappers", () => {
+	// Another MCP server's tool must never be admitted through our bridge.
+	assert.equal(unwrapDeferredTool({ toolName: "mcp__other__read", params: {} }), null);
+	// A bare harness name is not a deferred wrapper.
+	assert.equal(unwrapDeferredTool({ toolName: "ask_user_question", params: {} }), null);
+	// Missing / non-object params.
+	assert.equal(unwrapDeferredTool({ toolName: "mcp__learnharness__probe" }), null);
+	assert.equal(unwrapDeferredTool({ toolName: "mcp__learnharness__probe", params: "nope" }), null);
+	assert.equal(unwrapDeferredTool({ toolName: "mcp__learnharness__probe", params: [] }), null);
+	// Non-object wrapper.
+	assert.equal(unwrapDeferredTool(null), null);
+	assert.equal(unwrapDeferredTool("mcp__learnharness__probe"), null);
+});
+
+test("DeferExecuteTool wrapper becomes a pending intent; ToolSearch is skipped", async (t) => {
+	const controller = new AbortController();
+	const toolStart = (id: string, name: string) => JSON.stringify({ type: "stream_event", event: { type: "content_block_start", index: 2, content_block: { type: "tool_use", id, name } } });
+	const { stream } = runTurn(t, [
+		// A ToolSearch discovery event (CLI-internal) must be ignored cleanly.
+		ev.start(),
+		toolStart("search_1", "ToolSearch"),
+		JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"queries":["probe"]}' } } }),
+		ev.blockStop(2), ev.delta("tool_use"), ev.stop(),
+		// Then the DeferExecuteTool wrapper carrying the real harness call.
+		ev.start(),
+		toolStart("defer_1", "DeferExecuteTool"),
+		JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"toolName":"mcp__learnharness__probe","params":{"topic":"x"}}' } } }),
+		ev.blockStop(2), ev.delta("tool_use"), ev.stop(),
+	], controller.signal);
+
+	const eventsPromise = collect(stream);
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	controller.abort();
+	const events = await eventsPromise;
+
+	// No unsupported-native-call error: ToolSearch skipped and wrapper accepted.
+	const err = events.find((e) => e.type === "error") as Extract<AssistantMessageEvent, { type: "error" }> | undefined;
+	if (err) assert.doesNotMatch(err.error.errorMessage ?? "", /unsupported native tool call|malformed deferred tool call/);
+	// No execution without an authenticated bridge call (fail closed), even though
+	// a valid wrapper was seen.
+	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 0);
 });
 
 test("stderr with secrets is redacted before logging", () => {

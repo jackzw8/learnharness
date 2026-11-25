@@ -55,6 +55,15 @@ const ABORT_MESSAGE = "Request was aborted";
 // the call as text. Allow only the two bootstrap tools: capability stays closed
 // (no Bash/Write/Edit) while MCP tools remain discoverable and callable.
 const MCP_BOOTSTRAP_TOOLS = "ToolSearch,DeferExecuteTool";
+// With MCP_BOOTSTRAP_TOOLS enabled the CLI runs a deferred-tool dance before the
+// real harness call: ToolSearch discovers tools (CLI-executed, never reaches our
+// bridge), then DeferExecuteTool wraps the actual MCP call as
+//   { toolName: "mcp__learnharness__<tool>", params: {...} }.
+// The stream must skip ToolSearch and unwrap DeferExecuteTool back into a real
+// tool intent; otherwise the bare/foreign names trip the fail-closed check.
+const CLI_TOOL_SEARCH = "ToolSearch";
+const CLI_DEFER_EXECUTE = "DeferExecuteTool";
+const MCP_TOOL_PREFIX = `mcp__${BRIDGE_SERVER_NAME}__`;
 // Keep the held child's MCP wait under the CLI's own tool timeout (source-verified
 // v2.176.0 dist: McpUtils.getToolTimeout reads MCP_TOOL_TIMEOUT).
 const MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
@@ -94,6 +103,21 @@ export function withMcpToolNaming(systemPrompt: string, toolCount: number): stri
 		"When a prompt names a tool by its bare name, call it with this prefix. A bare name is not callable in this environment; do not write tool calls as text.",
 	].join("\n");
 	return `${systemPrompt}\n\n---\n\n${note}`;
+}
+
+/**
+ * Fork-local (2026-11-25): turn a DeferExecuteTool wrapper's arguments back into
+ * a real harness tool intent. Fail closed: only a learnharness-prefixed toolName
+ * with an object params becomes an intent. Returns null for anything else so the
+ * caller rejects the turn instead of admitting a foreign/malformed call.
+ * The CLI message id binding is added by the caller from the streamed message.
+ */
+export function unwrapDeferredTool(arguments_: unknown): { name: string; arguments: Record<string, unknown> } | null {
+	if (typeof arguments_ !== "object" || arguments_ === null || Array.isArray(arguments_)) return null;
+	const { toolName, params } = arguments_ as Record<string, unknown>;
+	if (typeof toolName !== "string" || !toolName.startsWith(MCP_TOOL_PREFIX)) return null;
+	if (typeof params !== "object" || params === null || Array.isArray(params)) return null;
+	return { name: toolNameFromMcp(toolName), arguments: params as Record<string, unknown> };
 }
 
 export type WorkBuddyArgsInput = {
@@ -162,6 +186,8 @@ class WorkBuddyTurn {
 	private currentMessageId: string | undefined;
 	/** The current message called a harness tool by its bare name; CLI rejects it. */
 	skippedBareCall = false;
+	/** Block indexes whose toolUse is a DeferExecuteTool wrapper to be unwrapped at stop. */
+	private readonly deferredToolIndexes = new Set<number>();
 	started = false;
 	finished = false;
 
@@ -178,6 +204,7 @@ class WorkBuddyTurn {
 		switch (event.type) {
 			case "messageStart":
 				this.skippedBareCall = false;
+				this.deferredToolIndexes.clear();
 				this.currentMessageId = event.messageId;
 				this.updateUsage(event.usage);
 				this.start();
@@ -272,19 +299,40 @@ class WorkBuddyTurn {
 	}
 
 	private startBlock(index: number, block: CliBlock): void {
-		const contentIndex = this.output.content.length;
-		this.contentIndexes.set(index, contentIndex);
 		switch (block.type) {
-			case "text":
+			case "text": {
+				const contentIndex = this.output.content.length;
+				this.contentIndexes.set(index, contentIndex);
 				this.output.content.push({ type: "text", text: "" });
 				this.stream.push({ type: "text_start", contentIndex, partial: this.output });
 				return;
-			case "thinking":
+			}
+			case "thinking": {
+				const contentIndex = this.output.content.length;
+				this.contentIndexes.set(index, contentIndex);
 				this.output.content.push({ type: "thinking", thinking: "" });
 				this.stream.push({ type: "thinking_start", contentIndex, partial: this.output });
 				return;
-			case "toolUse":
-				if (!block.name.startsWith(`mcp__${BRIDGE_SERVER_NAME}__`)) {
+			}
+			case "toolUse": {
+				// ToolSearch is a CLI-internal discovery step: the CLI executes it
+				// itself and emits its own tool_result; it never reaches our bridge.
+				// Skip it entirely. Mark the message so an empty-intent messageStop
+				// is accepted instead of being read as an invalid tool batch.
+				if (block.name === CLI_TOOL_SEARCH) {
+					this.skippedBareCall = true;
+					return;
+				}
+				// DeferExecuteTool wraps the real MCP call as
+				// { toolName: "mcp__learnharness__<tool>", params: {...} }.
+				// Keep a placeholder so toolInputDelta accumulates the JSON, then
+				// unwrap it to a real tool intent in stopBlock (fail-closed).
+				if (block.name === CLI_DEFER_EXECUTE) {
+					this.deferredToolIndexes.add(index);
+					this.toolBlocks.set(index, { type: "toolCall", id: block.id, name: block.name, arguments: {} });
+					return;
+				}
+				if (!block.name.startsWith(MCP_TOOL_PREFIX)) {
 					// A bare harness-tool call has no MCP bridge tool; the CLI
 					// answers with an error and the model retries with the prefix.
 					if (this.harnessToolNames.has(block.name)) {
@@ -296,6 +344,7 @@ class WorkBuddyTurn {
 				}
 				this.toolBlocks.set(index, { type: "toolCall", id: block.id, name: toolNameFromMcp(block.name), arguments: {} });
 				return;
+			}
 		}
 	}
 
@@ -320,13 +369,25 @@ class WorkBuddyTurn {
 			case "thinking":
 				this.stream.push({ type: "thinking_end", contentIndex, content: block.thinking, partial: this.output });
 				return;
-			case "toolCall":
+			case "toolCall": {
 				Object.assign(block, parseToolCallArguments(this.partialJson.get(index) ?? ""));
 				this.partialJson.delete(index);
 				this.toolBlocks.delete(index);
+				if (this.deferredToolIndexes.delete(index)) {
+					// Unwrap DeferExecuteTool -> real harness intent. Fail closed: a
+					// foreign tool name or malformed wrapper rejects the whole turn.
+					const real = unwrapDeferredTool(block.arguments);
+					if (!real) {
+						this.fail("WorkBuddy CLI emitted a malformed deferred tool call", "error");
+						return;
+					}
+					block.name = real.name;
+					block.arguments = real.arguments as ToolCall["arguments"];
+				}
 				this.intentIdentities.set(block.id, this.currentMessageId);
 				this.intents.push(block);
 				return;
+			}
 		}
 	}
 
