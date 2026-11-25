@@ -101,6 +101,20 @@ export function resolveWorkBuddyBinary(lookup: BinaryLookup): CliBinary | null {
 		}
 	}
 
+	// 1b. PATH node-script CLI (fork-local 2026-11-25). A standalone node install
+	//     (e.g. D:\AIwork\adev-tools\node, deliberately copied off WorkBuddy's
+	//     tree) has no codebuddy.exe — only a node.exe plus the full CLI's node
+	//     script under node_modules. Highest priority: an explicit PATH entry
+	//     is the user's chosen runtime. Never spawn the script directly (Windows
+	//     X_OK lies); always use the node.exe in the SAME directory so the CLI
+	//     and its runtime cannot drift apart.
+	for (const dir of pathDirs) {
+		const script = paths.resolve(cwd, dir, "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy");
+		if (!lookup.isFile(script)) continue;
+		const runtime = paths.resolve(cwd, dir, paths === path.win32 ? "node.exe" : "bin/node");
+		if (lookup.isExecutable(runtime)) return { command: runtime, prefixArgs: [script], label: `${dir}/node_modules/@tencent-ai/codebuddy-code` };
+	}
+
 	// 2. Desktop-app bundled node script. No native exe; needs an explicit node runtime.
 	for (const root of desktopAppRoots(lookup.env, paths, lookup.homeDir)) {
 		const script = paths.resolve(cwd, root, WORKBUDDY_DESKTOP_CLI_RELATIVE);

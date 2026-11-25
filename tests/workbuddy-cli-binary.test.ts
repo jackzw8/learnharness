@@ -150,6 +150,40 @@ test("toolchain discovery picks the newest installed version", () => {
 	assert.deepEqual(binary?.prefixArgs, [toolchainScript(newer)]);
 });
 
+test("PATH node-script CLI wins over the WorkBuddy toolchain (isolated node install)", () => {
+	// A copied standalone node at the front of PATH must beat the legacy
+	// ~/.workbuddy toolchain: same-directory node.exe + CLI script, no .exe shim.
+	const dir = "D:\\AIwork\\adev-tools\\node";
+	const script = `${dir}\\node_modules\\@tencent-ai\\codebuddy-code\\bin\\codebuddy`;
+	const node = `${dir}\\node.exe`;
+	const legacy = "C:\\Users\\u\\.workbuddy\\binaries\\node\\versions\\22.22.2-6";
+	const legacyScript = `${legacy}\\node_modules\\@tencent-ai\\codebuddy-code\\bin\\codebuddy`;
+	const legacyNode = `${legacy}\\node.exe`;
+	const binary = resolveWith({
+		files: [script, legacyScript],
+		executables: [node, legacyNode, script, legacyScript], // Windows X_OK lies
+		env: { PATH: `${dir};${legacy}` },
+		platform: "win32",
+		homeDir: TOOLCHAIN_HOME,
+		listDirs: (d) => d === VERSIONS_ROOT ? ["22.22.2-6"] : [],
+	});
+	assert.equal(binary?.command, node);
+	assert.deepEqual(binary?.prefixArgs, [script]);
+	assert.match(binary?.label ?? "", /adev-tools/);
+});
+
+test("PATH node-script CLI is ignored without a sibling node runtime", () => {
+	const dir = "D:\\AIwork\\adev-tools\\node";
+	const script = `${dir}\\node_modules\\@tencent-ai\\codebuddy-code\\bin\\codebuddy`;
+	assert.equal(resolveWith({
+		files: [script],
+		executables: [script], // script "executable" on Windows, but no node.exe
+		env: { PATH: dir },
+		platform: "win32",
+		homeDir: TOOLCHAIN_HOME,
+	}), null);
+});
+
 test("toolchain discovery still requires a node runtime (no direct spawn of the script)", () => {
 	const v = "22.22.2-6";
 	const binary = resolveWith({
