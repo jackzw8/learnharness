@@ -12,11 +12,16 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { createRequire } from "node:module";
 import { validateCorePackages } from "./build-core-plugins.mjs";
 import { buildPluginAuthoring } from "./build-plugin-authoring.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const STANDALONE = path.join(ROOT, ".next", "standalone");
+
+/** Resolve a package as if `require` were called from `fromDir`. */
+const requireResolveFrom = (id, fromDir) =>
+	createRequire(path.join(fromDir, "__probe__.cjs")).resolve(id);
 
 const copyTree = (from, to) => {
 	fs.cpSync(from, to, { recursive: true });
@@ -111,6 +116,42 @@ for (const asset of [
 ]) {
 	if (!exists(path.join(STANDALONE, asset))) {
 		console.error(`[build-server] prompt asset missing from the trace: ${asset}`);
+		process.exit(1);
+	}
+}
+
+// 4) Fork-local (2026-11-25): shikijs runtime closure. Turbopack relocates
+//    @streamdown/code's shiki bundle into .next/node_modules/shiki-<hash>/,
+//    but Node resolves its `import '@shikijs/core'` from there through the
+//    STANDALONE ROOT node_modules — not through the original nested location
+//    the tracer preserved. Mirror the traced @shikijs packages to the root so
+//    packaged SSR renders code fences without ERR_MODULE_NOT_FOUND. Guard with
+//    a real require.resolve from the bundle's location: a future trace change
+//    that breaks this path fails the build here instead of at runtime.
+const tracedShikiRoot = path.join(STANDALONE, ".next", "node_modules");
+const shikiDir = fs.readdirSync(tracedShikiRoot).find((name) => /^shiki-[0-9a-f]+$/.test(name));
+if (shikiDir) {
+	const bundleDir = path.join(tracedShikiRoot, shikiDir, "dist");
+	const tracedNested = path.join(STANDALONE, "node_modules", "@streamdown", "code", "node_modules");
+	const rootModules = path.join(STANDALONE, "node_modules");
+	const shikijsFrom = path.join(tracedNested, "@shikijs");
+	const shikijsTo = path.join(rootModules, "@shikijs");
+	if (exists(shikijsFrom)) {
+		fs.cpSync(shikijsFrom, shikijsTo, { recursive: true, force: true });
+		for (const dep of ["types"]) {
+			const from = path.join(shikijsFrom, dep), to = path.join(shikijsTo, dep);
+			if (exists(from)) fs.cpSync(from, to, { recursive: true, force: true });
+		}
+		console.log("[build-server] mirrored @shikijs runtime closure to standalone root");
+	}
+	// Node ESM resolution from the bundle: @shikijs/core must be reachable.
+	let resolved = false;
+	try {
+		resolved = !!requireResolveFrom("@shikijs/core", bundleDir);
+	} catch { /* handled below */ }
+	if (!resolved) {
+		console.error("[build-server] REFUSING: @shikijs/core is not resolvable from the packaged shiki bundle.");
+		console.error(`             bundle: ${bundleDir}`);
 		process.exit(1);
 	}
 }
