@@ -66,6 +66,27 @@ export function toEffort(level: ThinkingLevel | undefined): string {
 	return level ? EFFORTS[level] : "medium";
 }
 
+/**
+ * Fork-local (2026-11-25): tell the model the REAL callable tool names.
+ *
+ * The CLI serves every harness tool through the LearnHarness MCP server, so the
+ * wire name is `mcp__learnharness__<tool>`. Learning prompts deliberately speak
+ * the bare names (`ask_user_question`, `probe`, `quiz`). Without this note the
+ * model looks for the bare names, does not find them, declares that it has no
+ * tools, and emits the call as text instead (a DSML block showed up in the
+ * thinking pane on a real session). Tool-free turns get no note.
+ */
+export function withMcpToolNaming(systemPrompt: string, toolCount: number): string {
+	if (toolCount <= 0) return systemPrompt;
+	const note = [
+		"# Tool naming",
+		`Every harness tool is served by the "${BRIDGE_SERVER_NAME}" MCP server, so its callable name carries the MCP prefix:`,
+		`\`mcp__${BRIDGE_SERVER_NAME}__<tool>\` — for example \`mcp__${BRIDGE_SERVER_NAME}__ask_user_question\`.`,
+		"When a prompt names a tool by its bare name, call it with this prefix. A bare name is not callable in this environment; do not write tool calls as text.",
+	].join("\n");
+	return `${systemPrompt}\n\n---\n\n${note}`;
+}
+
 export type WorkBuddyArgsInput = {
 	model: string;
 	effort: string;
@@ -608,6 +629,12 @@ async function startProcess(
 ): Promise<void> {
 	if (options?.signal?.aborted) { turn.fail(ABORT_MESSAGE, "aborted"); return; }
 	const input = toCliInput(context.messages);
+	// Fork-local (2026-11-25): the CLI exposes harness tools under the MCP
+	// prefix mcp__learnharness__<name>, but every prompt teaches the bare name
+	// (ask_user_question, probe, quiz...). The model then concludes the tools
+	// are absent and degrades to writing the call as text (observed: a DSML
+	// block in the thinking pane). State the real callable names in the prompt.
+	const systemPrompt = withMcpToolNaming(input.systemPrompt, input.tools.length);
 	let processObj: WorkBuddyProcess | undefined;
 	const bridge = await createToolBridge(input.tools, {
 		onCall: () => processObj?.flushAdmissions(),
@@ -616,7 +643,7 @@ async function startProcess(
 	}, WORKBUDDY_IDENTITY_KEY);
 	let files: TurnFiles;
 	try {
-		files = await createTurnFiles(input.systemPrompt, bridge.mcpConfig);
+		files = await createTurnFiles(systemPrompt, bridge.mcpConfig);
 	} catch (error) {
 		await bridge.close();
 		throw error;

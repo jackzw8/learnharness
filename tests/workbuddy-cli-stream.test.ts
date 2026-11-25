@@ -22,6 +22,7 @@ import {
 	toEffort,
 	toWorkBuddyArgs,
 	toWorkBuddyEnv,
+	withMcpToolNaming,
 } from "../src/agent/workbuddy-cli/stream.ts";
 import { WORKBUDDY_CLI_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
 
@@ -180,4 +181,16 @@ test("effort maps to cbc levels", () => {
 	assert.equal(toEffort(undefined), "medium");
 	assert.equal(toEffort("minimal"), "minimal");
 	assert.equal(toEffort("max"), "max");
+});
+
+test("withMcpToolNaming states the real prefixed tool names when tools exist", () => {
+	const out = withMcpToolNaming("You are a prober.", 3);
+	assert.ok(out.startsWith("You are a prober."), "keeps the original prompt");
+	assert.match(out, /mcp__learnharness__<tool>/, "documents the prefix shape");
+	assert.match(out, /mcp__learnharness__ask_user_question/, "gives a concrete example");
+	assert.match(out, /do not write tool calls as text/i, "forbids the text-call fallback");
+});
+
+test("withMcpToolNaming leaves tool-free turns untouched", () => {
+	assert.equal(withMcpToolNaming("You are a prober.", 0), "You are a prober.");
 });
