@@ -48,6 +48,13 @@ const EFFORTS: Record<ThinkingLevel, string> = {
 	minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max",
 };
 const ABORT_MESSAGE = "Request was aborted";
+// Fork-local (2026-11-25): CLI MCP tools are deferred -- the model discovers them
+// via ToolSearch and invokes them via DeferExecuteTool. `--tools ""` removed the
+// ENTIRE tools array from the model request (verified by capture), disabling those
+// two meta-tools too, so the model could never obtain a tool schema and emitted
+// the call as text. Allow only the two bootstrap tools: capability stays closed
+// (no Bash/Write/Edit) while MCP tools remain discoverable and callable.
+const MCP_BOOTSTRAP_TOOLS = "ToolSearch,DeferExecuteTool";
 // Keep the held child's MCP wait under the CLI's own tool timeout (source-verified
 // v2.176.0 dist: McpUtils.getToolTimeout reads MCP_TOOL_TIMEOUT).
 const MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
@@ -72,9 +79,11 @@ export function toEffort(level: ThinkingLevel | undefined): string {
  * The CLI serves every harness tool through the LearnHarness MCP server, so the
  * wire name is `mcp__learnharness__<tool>`. Learning prompts deliberately speak
  * the bare names (`ask_user_question`, `probe`, `quiz`). Without this note the
- * model looks for the bare names, does not find them, declares that it has no
- * tools, and emits the call as text instead (a DSML block showed up in the
- * thinking pane on a real session). Tool-free turns get no note.
+ * model looks for the bare names and cannot match them to the MCP-prefixed ones.
+ * Note: a capture proved the DSML-text symptom was primarily caused by
+ * `--tools ""` removing the whole tools array (now fixed via MCP_BOOTSTRAP_TOOLS);
+ * this note still helps the model map bare prompt names to prefixed wire names.
+ * Tool-free turns get no note.
  */
 export function withMcpToolNaming(systemPrompt: string, toolCount: number): string {
 	if (toolCount <= 0) return systemPrompt;
@@ -107,7 +116,7 @@ export function toWorkBuddyArgs(input: WorkBuddyArgsInput): string[] {
 		"--model", input.model,
 		"--effort", input.effort,
 		"--system-prompt-file", input.systemPromptFile,
-		"--tools", "",
+		"--tools", MCP_BOOTSTRAP_TOOLS,
 		...(input.disallowedTools.length > 0 ? ["--disallowedTools", input.disallowedTools.join(",")] : []),
 		"--strict-mcp-config",
 		"--mcp-config", input.mcpConfigFile,
@@ -629,11 +638,10 @@ async function startProcess(
 ): Promise<void> {
 	if (options?.signal?.aborted) { turn.fail(ABORT_MESSAGE, "aborted"); return; }
 	const input = toCliInput(context.messages);
-	// Fork-local (2026-11-25): the CLI exposes harness tools under the MCP
-	// prefix mcp__learnharness__<name>, but every prompt teaches the bare name
-	// (ask_user_question, probe, quiz...). The model then concludes the tools
-	// are absent and degrades to writing the call as text (observed: a DSML
-	// block in the thinking pane). State the real callable names in the prompt.
+	// Fork-local (2026-11-25): prompts teach bare tool names while the CLI wires
+	// them as mcp__learnharness__<name>. State the real callable names so the
+	// model can map prompt names to MCP names. The deeper cause of the DSML-text
+	// symptom was `--tools ""` stripping the tools array (fixed in toWorkBuddyArgs).
 	const systemPrompt = withMcpToolNaming(input.systemPrompt, input.tools.length);
 	let processObj: WorkBuddyProcess | undefined;
 	const bridge = await createToolBridge(input.tools, {

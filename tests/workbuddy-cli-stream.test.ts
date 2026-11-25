@@ -162,7 +162,9 @@ test("startup args obey the D3 contract and never set the sandbox full-pass flag
 	assert.equal(args[args.indexOf("--effort") + 1], "high");
 	assert.equal(args[args.indexOf("--system-prompt-file") + 1], "/p.md");
 	assert.ok(args.includes("--tools"));
-	assert.ok(args.includes(""));
+	// MCP tools are deferred: allow only the two bootstrap tools so the model
+	// can discover/call harness tools while built-ins (Bash/Write/Edit) stay shut.
+	assert.equal(args[args.indexOf("--tools") + 1], "ToolSearch,DeferExecuteTool");
 	assert.ok(args.includes("--strict-mcp-config"));
 	assert.ok(args.includes("--mcp-config"));
 	assert.ok(args.includes("--no-session-persistence"));
