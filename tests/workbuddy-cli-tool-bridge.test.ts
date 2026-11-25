@@ -265,6 +265,24 @@ test("missing and reused WorkBuddy tool identities are rejected rather than matc
 	assert.equal(failures.length, 2);
 });
 
+test("two distinct calls sharing a message identity are both admitted", async (t) => {
+	// The CLI's workbuddy.ai/messageId is message-scoped: one assistant message
+	// calling two tools produces two MCP calls with the SAME id.
+	const bridge = await createToolBridge([READ_TOOL, SCREENSHOT_TOOL]);
+	t.after(() => bridge.close());
+	const client = await connectClient(bridge);
+	t.after(() => client.close());
+
+	const a = client.callTool({ name: "read", arguments: { path: "a" }, _meta: { "workbuddy/toolUseId": "same-msg" } });
+	const b = client.callTool({ name: "screenshot", arguments: {}, _meta: { "workbuddy/toolUseId": "same-msg" } });
+	const calls = await bridge.waitForToolCalls(2);
+	assert.equal(calls.length, 2);
+	assert.deepEqual(calls.map((c) => c.name).sort(), ["read", "screenshot"]);
+	for (const call of calls) bridge.resolveToolCall(call, toolResult([{ type: "text", text: "ok" }]));
+	await a;
+	await b;
+});
+
 test("toolNameFromMcp strips the bridge prefix", () => {
 	assert.equal(toolNameFromMcp("mcp__learnharness__read"), "read");
 	assert.equal(toolNameFromMcp("read"), "read");

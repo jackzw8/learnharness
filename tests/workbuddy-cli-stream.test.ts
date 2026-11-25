@@ -18,6 +18,7 @@ import { normalizeContext as normalize } from "@earendil-works/pi-ai/utils/trans
 import type { RunWorkBuddyCli } from "../src/agent/workbuddy-cli/stream.ts";
 import {
 	createWorkBuddyStreamFunction,
+	matchAdmissions,
 	redactSensitive,
 	toEffort,
 	toWorkBuddyArgs,
@@ -163,6 +164,67 @@ test("a trailing end_turn delta cannot erase a pending tool_use intent", async (
 
 	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 0, "still no execution without admission");
 	assert.ok(events.some((e) => e.type === "error"), "turn stayed pending and only abort ended it");
+});
+
+test("matchAdmissions pairs multiple tools sharing one message identity, by arguments", () => {
+	// Two tool calls in one assistant message share the same CLI messageId.
+	const intents = [
+		{ type: "toolCall" as const, id: "tu_a", name: "list_sessions", arguments: {} },
+		{ type: "toolCall" as const, id: "tu_b", name: "quiz", arguments: { topic: "x" } },
+	] as Parameters<typeof matchAdmissions>[1];
+	const identity = (_id: string) => "msg-1";
+	const calls = [
+		{ id: "msg-1", name: "quiz", arguments: { topic: "x" } },
+		{ id: "msg-1", name: "list_sessions", arguments: {} },
+	] as Parameters<typeof matchAdmissions>[0];
+	const matched = matchAdmissions(calls, intents, identity);
+	assert.ok(matched);
+	// Paired by arguments (identity alone is ambiguous), each intent once.
+	assert.deepEqual(matched.map((m) => m.intent.id), ["tu_b", "tu_a"]);
+	assert.deepEqual(matched.map((m) => m.call.name), ["quiz", "list_sessions"]);
+});
+
+test("matchAdmissions uses the authenticated call name even if stdout renamed it", () => {
+	// Captured quirk: stdout tool_use name `ls`, MCP call name `list_sessions`.
+	const intents = [{ type: "toolCall" as const, id: "tu_1", name: "ls", arguments: {} }];
+	const matched = matchAdmissions(
+		[{ id: "msg-1", name: "list_sessions", arguments: {} }],
+		intents,
+		() => "msg-1",
+	);
+	assert.ok(matched);
+	// The admitted tool name is the AUTHENTICATED call's, not stdout's display name.
+	assert.equal(matched[0]!.intent.name, "list_sessions");
+	assert.equal(matched[0]!.intent.id, "tu_1");
+});
+
+test("matchAdmissions fails closed on altered arguments, gaps, or reuse", () => {
+	const intents = [
+		{ type: "toolCall" as const, id: "tu_a", name: "probe", arguments: { topic: "x" } },
+		{ type: "toolCall" as const, id: "tu_b", name: "probe", arguments: { topic: "y" } },
+	];
+	const identity = (_id: string) => "msg-1";
+	const ok = matchAdmissions([
+		{ id: "msg-1", name: "probe", arguments: { topic: "y" } },
+		{ id: "msg-1", name: "probe", arguments: { topic: "x" } },
+	], intents, identity);
+	assert.ok(ok);
+	assert.deepEqual(ok.map((m) => m.intent.id), ["tu_b", "tu_a"]);
+
+	// A forged call with altered arguments fails the whole batch.
+	assert.equal(matchAdmissions([
+		{ id: "msg-1", name: "probe", arguments: { topic: "x" } },
+		{ id: "msg-1", name: "probe", arguments: { topic: "forged" } },
+	], intents, identity), null);
+	// Wrong identity fails.
+	assert.equal(matchAdmissions([
+		{ id: "msg-2", name: "probe", arguments: { topic: "x" } },
+	], intents, identity), null);
+	// Two calls cannot consume a single intent.
+	assert.equal(matchAdmissions([
+		{ id: "msg-1", name: "probe", arguments: { topic: "x" } },
+		{ id: "msg-1", name: "probe", arguments: { topic: "x" } },
+	], intents, identity), null);
 });
 
 test("stderr with secrets is redacted before logging", () => {

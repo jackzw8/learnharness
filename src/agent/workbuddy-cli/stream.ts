@@ -120,6 +120,40 @@ export function toWorkBuddyArgs(input: WorkBuddyArgsInput): string[] {
 	];
 }
 
+/**
+ * Fork-local (2026-11-25): pair authenticated MCP calls with their streamed
+ * intents. Two CLI quirks drive this:
+ *  - workbuddy.ai/messageId is message-scoped, so one message calling two tools
+ *    yields MCP calls SHARING one identity -> identity alone is not unique.
+ *  - the CLI may rewrite a tool's stdout name (captured: stdout `ls`, MCP call
+ *    `list_sessions`) -> the stdout name cannot be trusted as the callable name.
+ * Pair on identity + arguments (both are byte-identical across stream and MCP),
+ * consume each intent at most once, and use the AUTHENTICATED call's name as the
+ * admitted tool name. The bridge already rejects undeclared tools, so a call
+ * reaching here is a declared tool. Returns null (fail closed) on any gap: a
+ * forged/altered call cannot borrow an identity with different arguments.
+ */
+export function matchAdmissions(
+	pending: readonly PendingToolCall[],
+	intents: readonly ToolCall[],
+	intentIdentity: (id: string) => string | undefined,
+): Array<{ call: PendingToolCall; intent: ToolCall }> | null {
+	const used = new Set<ToolCall>();
+	const result: Array<{ call: PendingToolCall; intent: ToolCall }> = [];
+	for (const call of pending) {
+		const intent = intents.find((candidate) =>
+			!used.has(candidate)
+			&& (candidate.id === call.id || intentIdentity(candidate.id) === call.id)
+			&& isDeepStrictEqual(candidate.arguments, call.arguments));
+		if (!intent) return null;
+		used.add(intent);
+		// The authenticated MCP call is authoritative for the callable name;
+		// keep the streamed tool_use id for result routing by Pi call id.
+		result.push({ call, intent: { ...intent, name: call.name } });
+	}
+	return result;
+}
+
 /** The CLI's native auth/routing stays available; only key-store injections are removed. */
 export function toWorkBuddyEnv(): NodeJS.ProcessEnv {
 	return {
@@ -521,16 +555,13 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		if (this.stopping || this.turn.finished || !this.sourceComplete) return;
 		const pending = this.bridge.getPendingToolCalls();
 		if (pending.length === 0) return;
+		const matched = matchAdmissions(pending, this.sourceCalls, (id) => this.turn.getIntentIdentity(id));
+		if (!matched) {
+			this.fail("WorkBuddy CLI compatibility error: MCP call does not match its streamed tool intent");
+			return;
+		}
 		const calls: ToolCall[] = [];
-		for (const call of pending) {
-			// Route A: the MCP identity is the CLI message id; legacy/synthetic
-			// CLIs may still use the tool_use id itself as identity.
-			const intent = this.sourceCalls.find((candidate) =>
-				candidate.id === call.id || this.turn.getIntentIdentity(candidate.id) === call.id);
-			if (!intent || intent.name !== call.name || !isDeepStrictEqual(intent.arguments, call.arguments)) {
-				this.fail("WorkBuddy CLI compatibility error: MCP call does not match its streamed tool intent");
-				return;
-			}
+		for (const { call, intent } of matched) {
 			// Rebind the queued MCP call to the streamed tool_use id so tool
 			// results and held-child continuation route by the Pi call id.
 			call.identity = call.id;

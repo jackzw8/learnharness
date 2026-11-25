@@ -136,7 +136,7 @@ function createMcpServer(tools: Tool[], queue: ToolCallQueue, identityKey: strin
 	const seenIds = new Set<string>();
 	server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
 		const id = (request.params._meta as Record<string, unknown> | undefined)?.[identityKey];
-		if (typeof id !== "string" || !id.trim() || seenIds.has(id)) {
+		if (typeof id !== "string" || !id.trim()) {
 			const error = new McpError(ErrorCode.InvalidParams, `${MCP_IDENTITY_ERROR}: ${identityKey}`);
 			callbacks?.onError(error);
 			throw error;
@@ -146,7 +146,18 @@ function createMcpServer(tools: Tool[], queue: ToolCallQueue, identityKey: strin
 			callbacks?.onError(error);
 			throw error;
 		}
-		seenIds.add(id);
+		// Fork-local (2026-11-25): the CLI's workbuddy.ai/messageId is MESSAGE-scoped,
+		// so one assistant message calling two different tools sends two calls with
+		// the SAME id. Reject only exact replays (same id + name + arguments); allow
+		// distinct calls that share the message identity. A replay is still caught,
+		// preserving the fail-closed anti-replay contract.
+		const callKey = `${id}\u0000${request.params.name}\u0000${JSON.stringify(request.params.arguments ?? {})}`;
+		if (seenIds.has(callKey)) {
+			const error = new McpError(ErrorCode.InvalidParams, `${MCP_IDENTITY_ERROR}: ${identityKey}`);
+			callbacks?.onError(error);
+			throw error;
+		}
+		seenIds.add(callKey);
 		// queue.add only parks the request; nothing executes until the host's
 		// stream admission matches identity/name/arguments and admits the call.
 		const result = queue.add({ id, name: request.params.name, arguments: (request.params.arguments ?? {}) as JsonObject }, extra.signal, callbacks?.onCancel);
