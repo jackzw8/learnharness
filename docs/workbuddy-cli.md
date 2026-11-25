@@ -312,3 +312,15 @@ workbuddy.ai/triggerSource, traceparent, baggage
 3. rebase 后必跑：typecheck / lint / 全量单测（尤其 WorkBuddy 那批 + settings/resolution）、`npm run build`、`smoke-server --electron`；桌面行为用 `09_快速验证_绿色版.bat`。
 4. 不要在 rebase 里顺手改功能；确认后由老周决定是否把交付基线从 0.6.1 fork 迁到 0.7.0 base。
 5. 风险：upstream 0.7.0 的新 native provider / subscription / overlay 语义可能与 fork 的 BYOK + WorkBuddy 定制交叉；文本无冲突不代表行为兼容，验收必须实跑而非只看编译。
+
+---
+
+## 采用 upstream v0.7.0 作为新基线（2026-11-25）
+
+老周确认"切过去"，已执行：
+
+1. `git checkout feat/workbuddy-cli-s6 && git merge --ff-only merge/upstream-0.7.0` → 交付分支 fast-forward 到 `78be7ef1`，版本 **0.7.0**。fork 定制全保留。
+2. 依赖变化：pi-ai / pi-agent-core **1.5.2**、next **16.4.6**；`npm ci` 必须走国内镜像（本机到 npmjs IPv4 超时、IPv6 不通）。
+3. 脚本 10 等价确认：standalone server 1 秒启动，`/api/models` 返回 **8 个** workbuddy 模型（fast/balanced/deep/hy4std/hy4flash/deepseek-v4.1-flash/glm-5.3/glm-5.3-flash），`keyPresent=true`，槽位与 settings 往返正常。
+4. 打包：`dist/LearnHarness-0.7.0-x64-setup.exe`（176 MB，SHA256 `83523f212ec5b3488ecaac52233923780d675778d43842f2a2c461cd144ac5b5`，未签名）。载荷核查：update feed = `jackzw8/learnharness`、7 个 `@shikijs` 包、8 模型白名单、D4 发现代码、首启 seed 均在 asar/server 载荷内；无 `auth.json`/`.env*`/`settings.json` 泄漏。
+5. 回归：typecheck 0、lint 0 error（1 既有 warning）；227 项关键测试 224 过，3 个失败是既有 Windows 基线（claude-code POSIX 脚本 vs win32 `claude.exe`）。
