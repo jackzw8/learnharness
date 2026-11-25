@@ -1,6 +1,6 @@
 /**
  * WorkBuddy CLI provider catalog (src/agent/workbuddy-cli/provider.ts).
- * D2: fixed alias allowlist from the v2.176.0 --help model list (P14).
+ * D2: fixed alias allowlist — owner-selected subset of the CLI --help list.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -16,10 +16,10 @@ function createCollection() {
 	return collection;
 }
 
-test("fixed allowlist has the S1-verified model ids", () => {
+test("fixed allowlist has the owner-selected model ids", () => {
 	assert.deepEqual(
 		WORKBUDDY_CLI_MODELS.map((m) => m.id),
-		["balanced-model", "deep-model", "hy4std", "glm-5.3", "deepseek-v4-pro", "kimi-k3.1-pro"],
+		["fast-model", "balanced-model", "deep-model", "hy4std", "hy4flash", "deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash"],
 	);
 });
 

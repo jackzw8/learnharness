@@ -19,16 +19,19 @@ const SHARED_MODEL_FIELDS = {
 
 /**
  * D2: fixed alias allowlist first, dynamic discovery later. IDs are taken from
- * the v2.176.0 --help model list verified in S1 (P14); they are CLI model IDs,
- * not pinned underlying versions.
+ * the CLI's --help model list (owner-selected subset, 2026-11-25); they are CLI
+ * model IDs, not pinned underlying versions. Full CLI v2.185.0 offers 19 ids;
+ * this is the deliberately narrowed set exposed in LearnHarness' picker.
  */
 export const WORKBUDDY_CLI_MODELS: readonly Model<Api>[] = [
+	{ ...SHARED_MODEL_FIELDS, id: "fast-model", name: "WorkBuddy Fast" },
 	{ ...SHARED_MODEL_FIELDS, id: "balanced-model", name: "WorkBuddy Balanced" },
 	{ ...SHARED_MODEL_FIELDS, id: "deep-model", name: "WorkBuddy Deep" },
 	{ ...SHARED_MODEL_FIELDS, id: "hy4std", name: "WorkBuddy HY4" },
+	{ ...SHARED_MODEL_FIELDS, id: "hy4flash", name: "WorkBuddy HY4 Flash" },
+	{ ...SHARED_MODEL_FIELDS, id: "deepseek-v4.1-flash", name: "WorkBuddy DeepSeek V4.1 Flash" },
 	{ ...SHARED_MODEL_FIELDS, id: "glm-5.3", name: "WorkBuddy GLM 5.3" },
-	{ ...SHARED_MODEL_FIELDS, id: "deepseek-v4-pro", name: "WorkBuddy DeepSeek V4 Pro" },
-	{ ...SHARED_MODEL_FIELDS, id: "kimi-k3.1-pro", name: "WorkBuddy Kimi K3.1 Pro" },
+	{ ...SHARED_MODEL_FIELDS, id: "glm-5.3-flash", name: "WorkBuddy GLM 5.3 Flash" },
 ];
 
 export function createWorkBuddyCliProvider(streamSimple: StreamFunction<Api, SimpleStreamOptions>): Provider {
