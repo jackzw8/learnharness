@@ -363,6 +363,25 @@ class WorkBuddyTurn {
 		}
 	}
 
+	/**
+	 * Fork-local (2026-11-25): close any tool block that never received its own
+	 * content_block_stop. Captured from a real turn: one assistant message
+	 * emitting two tool_use blocks sent a stop for index 2 only, so the second
+	 * call (idx 3) never became an intent -- it was never admitted, and the CLI
+	 * waited forever for a result. message_stop ends the message, so every
+	 * still-open tool block is final by definition.
+	 */
+	flushOpenBlocks(): void {
+		for (const [index, block] of [...this.toolBlocks]) {
+			Object.assign(block, parseToolCallArguments(this.partialJson.get(index) ?? ""));
+			this.partialJson.delete(index);
+			this.toolBlocks.delete(index);
+			this.intentIdentities.set(block.id, this.currentMessageId);
+			this.intents.push(block);
+		}
+		this.contentIndexes.clear();
+	}
+
 	private getBlock(index: number): { contentIndex: number; block: AssistantMessage["content"][number] } | null {
 		const tool = this.toolBlocks.get(index);
 		if (tool) return { contentIndex: -1, block: tool };
@@ -649,6 +668,9 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		this.turn.handle(event);
 		if (this.turn.finished) { this.kill(); return; }
 		if (event.type === "messageStop" && this.turn.waitingForAdmission) {
+			// The CLI may omit content_block_stop for later tool blocks in the same
+			// message; message_stop has arrived, so their arguments are complete.
+			this.turn.flushOpenBlocks();
 			const intents = this.turn.getIntents();
 			if (intents.length === 0 && this.turn.skippedBareCall) return;
 			if (intents.length === 0 || new Set(intents.map((call) => call.id)).size !== intents.length) {
