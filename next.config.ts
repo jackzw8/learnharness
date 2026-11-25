@@ -109,6 +109,14 @@ const nextConfig: NextConfig = {
 			"node_modules/gcp-metadata/**/*",
 			"node_modules/json-bigint/**/*",
 			"node_modules/bignumber.js/**/*",
+			// Fork-local (2026-11-25): Turbopack copies @streamdown/code's shiki
+			// bundle-full.mjs into .next/node_modules/shiki-<hash>/ but leaves its
+			// runtime imports (@shikijs/core, @shikijs/engine-oniguruma) behind —
+			// packaged SSR then throws ERR_MODULE_NOT_FOUND on first code fence.
+			// @shikijs is nested under @streamdown/code (not at the root); include
+			// the nested tree so the whole closure lands in standalone/node_modules.
+			"node_modules/@streamdown/code/node_modules/@shikijs/**/*",
+			"node_modules/@streamdown/code/node_modules/shiki/**/*",
 		],
 	},
 	// Framework-free core lives in src/ (plain TS, imported by routes and CLI alike).
