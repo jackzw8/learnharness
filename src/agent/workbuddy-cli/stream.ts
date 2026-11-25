@@ -55,6 +55,16 @@ const START_FAILED_MESSAGE = "WorkBuddy CLI failed to start";
 const NO_STOP_REASON_MESSAGE = "WorkBuddy CLI ended the message without a stop reason";
 const NOT_SIGNED_IN_ERROR = "authentication_failed";
 
+/** True only when the text parses as one complete JSON object (no trailing junk). */
+function parsesAsObject(text: string): boolean {
+	try {
+		const value: unknown = JSON.parse(text);
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	} catch {
+		return false;
+	}
+}
+
 /** Redact credential-bearing fields before any stderr text reaches logs. */
 export function redactSensitive(text: string): string {
 	return text
@@ -212,6 +222,13 @@ class WorkBuddyTurn {
 		switch (event.type) {
 			case "messageStart":
 				this.skippedBareCall = false;
+				// Content-block indexes restart at 0 for every message. A block that
+				// never got its stop (turn finished/aborted mid-stream) would leave a
+				// stale partial_json under the same index, and the next message's
+				// deltas would concatenate onto it -> `{}{}` and "Invalid arguments".
+				this.contentIndexes.clear();
+				this.partialJson.clear();
+				this.toolBlocks.clear();
 				this.currentMessageId = event.messageId;
 				this.updateUsage(event.usage);
 				this.start();
@@ -239,7 +256,15 @@ class WorkBuddyTurn {
 			case "toolInputDelta": {
 				const found = this.getBlock(event.index);
 				if (!found || found.block.type !== "toolCall") return;
-				const partialJson = (this.partialJson.get(event.index) ?? "") + event.partialJson;
+				const previous = this.partialJson.get(event.index) ?? "";
+				let partialJson = previous + event.partialJson;
+				// Self-heal a restarted argument stream: if concatenation can no longer
+				// parse but the incoming delta alone is a complete object, the CLI
+				// re-emitted the call from the top. Use the fresh delta instead of
+				// poisoning the batch with `{}{}`.
+				if (previous.trim() && !parsesAsObject(partialJson) && parsesAsObject(event.partialJson)) {
+					partialJson = event.partialJson;
+				}
 				this.partialJson.set(event.index, partialJson);
 				found.block.arguments = parseStreamingJson(partialJson);
 				return;

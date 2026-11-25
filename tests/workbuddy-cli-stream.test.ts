@@ -227,6 +227,28 @@ test("matchAdmissions fails closed on altered arguments, gaps, or reuse", () => 
 	], intents, identity), null);
 });
 
+test("a restarted argument stream is not concatenated into {}{}", async (t) => {
+	const controller = new AbortController();
+	const start = (id: string, name: string) => JSON.stringify({ type: "stream_event", event: { type: "content_block_start", index: 2, content_block: { type: "tool_use", id, name } } });
+	const delta = (json: string) => JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: json } } });
+	const { stream } = runTurn(t, [
+		ev.start(),
+		start("tu_1", "mcp__learnharness__list_sessions"),
+		// The CLI re-emits the same call from the top: `{}` twice would parse as `{}{}`.
+		delta("{}"),
+		delta("{}"),
+		ev.blockStop(2), ev.delta("tool_use"), ev.stop(),
+	], controller.signal);
+
+	const eventsPromise = collect(stream);
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	controller.abort();
+	const events = await eventsPromise;
+	// No argument-parse failure surfaced: the batch stayed one valid object.
+	const errors = events.filter((e) => e.type === "error").map((e) => (e as Extract<AssistantMessageEvent, { type: "error" }>).error.errorMessage ?? "");
+	assert.ok(!errors.some((m) => /Invalid arguments|Unexpected non-whitespace|malformed/i.test(m)), `unexpected argument failure: ${errors.join(" | ")}`);
+});
+
 test("stderr with secrets is redacted before logging", () => {
 	const raw = 'initialize {"token":"abc.secret.jwt","enterprise_id":"ent-42","email":"a@b.com"} Bearer xyz123';
 	const redacted = redactSensitive(raw);
