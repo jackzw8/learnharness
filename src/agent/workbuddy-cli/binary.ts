@@ -25,6 +25,8 @@ type BinaryLookup = {
 	cwd?: string;
 	isExecutable: (path: string) => boolean;
 	isFile: (path: string) => boolean;
+	/** Optional: directory lister for D4 level 4 (WorkBuddy-managed toolchain). Tests inject it. */
+	listDirs?: (dir: string) => string[];
 };
 
 function getPathDirs(env: BinaryLookup["env"], paths: path.PlatformPath, homeDir: string): string[] {
@@ -119,6 +121,27 @@ export function resolveWorkBuddyBinary(lookup: BinaryLookup): CliBinary | null {
 		}
 	}
 
+	// 4. WorkBuddy-managed node toolchain (fork-local 2026-11-25). The full CLI
+	//    is installed under ~/.workbuddy/binaries/node/versions/<v>/node_modules/
+	//    @tencent-ai/codebuddy-code/bin/codebuddy, with a node.exe beside it —
+	//    NOT on the system PATH and not a desktop-app install. Scan it so a
+	//    packaged app launched by double-click (no launcher script) still finds
+	//    the CLI. No auth/quota probe: only file existence + node runtime.
+	if (lookup.listDirs) {
+		const versionsRoot = paths.resolve(cwd, lookup.homeDir, ".workbuddy", "binaries", "node", "versions");
+		let versions: string[] = [];
+		try { versions = lookup.listDirs(versionsRoot); } catch { /* no toolchain installed */ }
+		// Newest first — a WorkBuddy update leaves older version trees behind.
+		for (const version of versions.sort().reverse()) {
+			const base = paths.resolve(versionsRoot, version);
+			const script = paths.resolve(base, "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy");
+			if (!lookup.isFile(script)) continue;
+			const runtime = paths.resolve(base, paths === path.win32 ? "node.exe" : "bin/node");
+			const node = lookup.isExecutable(runtime) ? runtime : resolveNodeRuntime(lookup, paths);
+			if (node) return { command: node, prefixArgs: [script], label: `workbuddy-toolchain/${version}` };
+		}
+	}
+
 	return null;
 }
 
@@ -142,5 +165,6 @@ export function getWorkBuddyBinary(): CliBinary | null {
 		homeDir: os.homedir(),
 		isExecutable: isExecutableFile,
 		isFile,
+		listDirs: (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name),
 	});
 }

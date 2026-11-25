@@ -17,6 +17,7 @@ function resolveWith(opts: {
 	platform?: NodeJS.Platform;
 	homeDir?: string;
 	cwd?: string;
+	listDirs?: (dir: string) => string[];
 }) {
 	const exec = new Set(opts.executables ?? []);
 	const files = new Set(opts.files ?? []);
@@ -27,6 +28,7 @@ function resolveWith(opts: {
 		cwd: opts.cwd,
 		isExecutable: (p) => exec.has(p),
 		isFile: (p) => files.has(p) || exec.has(p),
+		...(opts.listDirs ? { listDirs: opts.listDirs } : {}),
 	});
 }
 
@@ -113,4 +115,49 @@ test("windows explicit .exe stays directly spawnable", () => {
 	});
 	assert.equal(binary?.command, exe);
 	assert.deepEqual(binary?.prefixArgs, []);
+});
+
+const TOOLCHAIN_HOME = "C:\\Users\\u";
+const VERSIONS_ROOT = `${TOOLCHAIN_HOME}\\.workbuddy\\binaries\\node\\versions`;
+const toolchainScript = (v: string) => `${VERSIONS_ROOT}\\${v}\\node_modules\\@tencent-ai\\codebuddy-code\\bin\\codebuddy`;
+const toolchainNode = (v: string) => `${VERSIONS_ROOT}\\${v}\\node.exe`;
+
+test("discovers the WorkBuddy-managed full CLI without any PATH or env config", () => {
+	// Packaged app launched by double-click: no launcher bat, no WORKBUDDY_* env.
+	const v = "22.22.2-6";
+	const binary = resolveWith({
+		files: [toolchainScript(v)],
+		executables: [toolchainNode(v)],
+		platform: "win32",
+		homeDir: TOOLCHAIN_HOME,
+		listDirs: (dir) => dir === VERSIONS_ROOT ? [v] : [],
+	});
+	assert.equal(binary?.command, toolchainNode(v));
+	assert.deepEqual(binary?.prefixArgs, [toolchainScript(v)]);
+	assert.match(binary?.label ?? "", /workbuddy-toolchain\//);
+});
+
+test("toolchain discovery picks the newest installed version", () => {
+	const older = "20.0.0", newer = "22.22.2-6";
+	const binary = resolveWith({
+		files: [toolchainScript(older), toolchainScript(newer)],
+		executables: [toolchainNode(older), toolchainNode(newer)],
+		platform: "win32",
+		homeDir: TOOLCHAIN_HOME,
+		listDirs: (dir) => dir === VERSIONS_ROOT ? [older, newer] : [],
+	});
+	assert.equal(binary?.command, toolchainNode(newer));
+	assert.deepEqual(binary?.prefixArgs, [toolchainScript(newer)]);
+});
+
+test("toolchain discovery still requires a node runtime (no direct spawn of the script)", () => {
+	const v = "22.22.2-6";
+	const binary = resolveWith({
+		files: [toolchainScript(v)],
+		executables: [toolchainScript(v)], // Windows X_OK lies; no node.exe present
+		platform: "win32",
+		homeDir: TOOLCHAIN_HOME,
+		listDirs: () => [v],
+	});
+	assert.equal(binary, null);
 });
