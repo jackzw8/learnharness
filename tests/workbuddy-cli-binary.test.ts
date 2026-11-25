@@ -86,3 +86,31 @@ test("explicit WORKBUDDY_CLI_PATH config works for a node script", () => {
 test("returns null when nothing is found", () => {
 	assert.equal(resolveWith({ env: { PATH: "/usr/bin" } }), null);
 });
+
+test("windows explicit node script goes through the node runtime, never spawned directly", () => {
+	// fs.accessSync(X_OK) reports true for ANY file on Windows — the full CLI's
+	// extensionless bin entry must still be launched via node (spawn ENOENT otherwise).
+	const script = "C:\\node\\node_modules\\@tencent-ai\\codebuddy-code\\bin\\codebuddy";
+	const node = "C:\\node\\node.exe";
+	const binary = resolveWith({
+		files: [script],
+		executables: [script, node], // Windows: isExecutable() true for both
+		env: { PATH: "C:\\node", WORKBUDDY_CLI_PATH: script, WORKBUDDY_NODE: node },
+		platform: "win32",
+		homeDir: "C:\\Users\\u",
+	});
+	assert.equal(binary?.command, node);
+	assert.deepEqual(binary?.prefixArgs, [script]);
+});
+
+test("windows explicit .exe stays directly spawnable", () => {
+	const exe = "C:\\bin\\codebuddy.exe";
+	const binary = resolveWith({
+		executables: [exe],
+		env: { PATH: "C:\\bin", WORKBUDDY_CLI_PATH: exe },
+		platform: "win32",
+		homeDir: "C:\\Users\\u",
+	});
+	assert.equal(binary?.command, exe);
+	assert.deepEqual(binary?.prefixArgs, []);
+});

@@ -66,6 +66,23 @@ function resolveNodeRuntime(lookup: BinaryLookup, paths: path.PlatformPath): str
 }
 
 /**
+ * Can this entry be spawned DIRECTLY (no shell, no node runtime)?
+ *
+ * On POSIX the executable bit is authoritative. On Windows fs.accessSync(X_OK)
+ * reports success for ANY existing file — including the full CLI's extensionless
+ * node script — so a suffix gate is required: only .exe/.com are real native
+ * commands. Everything else (notably a node script) must go through an explicit
+ * node runtime, or spawn() dies with ENOENT (2026-11-25 measured on the full
+ * @tencent-ai/codebuddy-code bin entry). .cmd is deliberately NOT accepted:
+ * it needs cmd.exe, and this adapter never spawns through a shell (P12).
+ */
+function isDirectlySpawnable(lookup: BinaryLookup, paths: path.PlatformPath, target: string): boolean {
+	if (!lookup.isExecutable(target)) return false;
+	if (paths !== path.win32) return true;
+	return /\.(exe|com)$/i.test(target);
+}
+
+/**
  * Discovery order (D4): PATH executables -> desktop bundled node script -> explicit config.
  * A PATH entry wins as a directly runnable command; the desktop script needs a node runtime.
  */
@@ -95,7 +112,8 @@ export function resolveWorkBuddyBinary(lookup: BinaryLookup): CliBinary | null {
 	if (explicit) {
 		const target = paths.resolve(cwd, explicit);
 		if (lookup.isFile(target)) {
-			if (lookup.isExecutable(target)) return { command: target, prefixArgs: [], label: explicit };
+			if (isDirectlySpawnable(lookup, paths, target)) return { command: target, prefixArgs: [], label: explicit };
+			// Windows node script (X_OK lies): fall through to the node runtime.
 			const node = resolveNodeRuntime(lookup, paths);
 			if (node) return { command: node, prefixArgs: [target], label: explicit };
 		}
