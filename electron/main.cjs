@@ -32,6 +32,8 @@ const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cj
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
+// Fork-local (2026-11-25): first-boot WorkBuddy CLI defaults, packaged only.
+const { seedWorkBuddyCliDefaults } = require("./workbuddy-defaults.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -692,6 +694,11 @@ async function main() {
 	const devUrl = process.env.LH_DEV_URL;
 	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
 	if (!devUrl) {
+		// Fork-local: seed WorkBuddy CLI model slots on a fresh install only.
+		// Dev mode and every existing settings.json are left untouched.
+		const seeded = seedWorkBuddyCliDefaults(DATA_DIR());
+		if (seeded.written) log(`seeded first-boot WorkBuddy CLI defaults: ${seeded.path}`);
+
 		desktopAPISecret = randomBytes(32).toString("hex");
 		const ownedOrigin = new URL(url).origin;
 		// All URLs, not only /api: remove the header again on external redirects.
