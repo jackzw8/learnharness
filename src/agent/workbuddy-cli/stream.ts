@@ -510,6 +510,11 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 
 	canContinue(owner: symbol, sessionId: string | undefined, configuration: unknown, messages: Message[], results: ToolResultMessage[]): boolean {
 		const conversation = conversationForWorkBuddyReuse(messages);
+		// Fork-local (2026-11-25): a LIVE PROCESS means a live child. Without this a
+		// child that exited on its own leaves the object in the live registry, the
+		// continuation writes to a dead stdin and the agent waits forever on
+		// turn_start. Refuse reuse so the caller falls back to a fresh replay.
+		if (this.closed || this.child.exitCode !== null || this.child.killed) return false;
 		return !this.stopping && owner === this.owner && !!sessionId && sessionId === this.sessionId
 			&& isDeepStrictEqual(configuration, this.configuration)
 			&& isDeepStrictEqual(conversation.slice(0, this.conversation.length), this.conversation)
@@ -580,6 +585,11 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		if (this.stopping || this.turn.finished || !this.sourceComplete) return;
 		const pending = this.bridge.getPendingToolCalls();
 		if (pending.length === 0) return;
+		// Wait for the WHOLE batch before admitting. The CLI parks each MCP call as
+		// it reaches the bridge, so a message with two tools can arrive one at a
+		// time; admitting the first slice finishes the turn and the second call is
+		// then dropped (turn.finished) -- the CLI waits forever for its result.
+		if (pending.length < this.sourceCalls.length) return;
 		const matched = matchAdmissions(pending, this.sourceCalls, (id) => this.turn.getIntentIdentity(id));
 		if (!matched) {
 			this.fail("WorkBuddy CLI compatibility error: MCP call does not match its streamed tool intent");
@@ -654,6 +664,9 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 	private handleClose(message: string): void {
 		if (this.closed) return;
 		this.closed = true;
+		// A closed child can never serve a continuation; mark it so a later
+		// admission/continuation cannot mistake this object for a live process.
+		this.stopping = true;
 		this.contextProbe.close();
 		clearTimeout(this.killTimer);
 		removeWorkBuddyLiveProcess(this);
