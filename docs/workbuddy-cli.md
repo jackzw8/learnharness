@@ -99,7 +99,7 @@ token 来自 CLI stream usage，阶段事件与终态 usage 去重累加；积�
 | P3 | `--model` / `--max-turns` / `--effort` / `--session-id` | B | 四项均在 `--help`：`--model <model>`、`--max-turns <number>`、`--effort <level>`（minimal/low/medium/high/xhigh/max）、`--session-id <uuid>` | 已核实 → launch 可用项 |
 | P4 | `--permission-prompt-tool` 可用性 | 文档+A | `--help` **完全无此参数**；此前「官方文档自相矛盾、不可依赖」判断成立 | 已核实 → 不照搬 claude-code 准入 |
 | P5 | `--permission-prompts none` 语义 | 文档 | `--help` **无 `--permission-prompts`**；cbc 无等价物，最低版本不绑此 flag | 已核实 → 不绑此 flag |
-| P5b | `--tools ""` 禁用内置工具且不影响 MCP 工具 | B+A | `--help` 确认 `--tools <value>`："Use `""` to disable all"；`init.tools` 机器校验、MCP 工具可见性待 S3 合成 CLI 回归 | 文档核实 → S3 门禁项 |
+| P5b | `--tools ""` 禁用内置工具且不影响 MCP 工具 | B+A+运行时（2026-11-25 坐实） | `--help` 确认 `--tools <value>`："Use `""` to disable all"；2026-11-25 用零额度握手（`--max-turns 0`）做 A/B 对照：**带和不带 `--tools ""`，`system/init.tools` 都含 `mcp__probe__probe_ping`，观测 server 都收到 `tools/list`**。证据在文档工作区 `temp/mcp-probe/tools-check/{a,b}.init.json`。`--tools ""` 禁内置工具但**不禁 MCP 工具** | 已核实（真 CLI v2.185.0，零额度）→ 能力收口结论成立 |
 | P5c | `-y` ≡ `bypassPermissions` 绕过面 | 文档+A | `--help`：`-y, --dangerously-skip-permissions`，"Bypass permission prompts (HIGH/CRITICAL still ask)"；须叠加 `--tools ""` + `--disallowedTools` + `init.tools` 校验；不设 `CODEBUDDY_IS_SANDBOX=1` | 已核实 → launch 设计约束 |
 | P6 | `CODEBUDDY_IS_SANDBOX=1` 语义 | B 文档 | `--help` 原文标注 "Isolated-sandbox full pass: CODEBUDDY_IS_SANDBOX=1 (process env only; high-risk)"；本项目明确**不设置** | 已核实 → launch 设计约束 |
 | P7 | `CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS=1` 降级 | B 源码 | 在 CLI dist 中命中 7 处，原文："run_in_background=true received but disabled via env CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS — falling back to foreground execution"；降级前台坐实 | 已核实 → 默认注入该环境变量 |
@@ -115,13 +115,14 @@ token 来自 CLI stream usage，阶段事件与终态 usage 去重累加；积�
 | P17 | `-p` 单发遇后台任务的报错行为 | A | P7 环境变量使后台任务降级前台，竞态应被规避；具体报错文案/退出码待 A 类 | 未证实 → 支撑 P7 决策 |
 | P18 | 敏感字段清单复核 | B 源码 | 在 CLI dist 命中 `control_response`、`enterprise_id` / `enterprise-id`；`initialize` 含 token / enterprise id / email 的调研结论保持；日志过滤规则必须覆盖 | 已核实 → 日志过滤规则 |
 | P19 | identity 关联键存在性 | B 源码 + 运行时 | `claudecode/toolUseId` 命名空间不存在（源码）；但 2026-11-23 登录后真实 `tools/call` 的 `_meta` **含 `workbuddy.ai/messageId`/`requestId`/`conversationId` 等唯一 ULID**（见文末实测）。有会话级 id，但与 stream `tool_use.id`（`call_00_...`）无一一映射 | 已运行时闭环（修正静态推测）→ D10 保持 fail-closed，载体策略待 S4 决策 |
-| P20 | `--tools ""` 生效性机器校验 | A | 同 P5b；`init.tools` 中确实无内置工具待 S3 合成 CLI 机器校验，不依赖文档承诺 | 未证实 → S3 门禁项 |
+| P20 | `--tools ""` 生效性机器校验 | 运行时（2026-11-25，**部分证伪，见下**） | 零额度 A/B 实测（P5b 同一组）：带/不带 `--tools ""` 的 `system/init.tools` **完全相同（47 个，Bash/Read 等内置工具都还在）**。结论：`init.tools` 是 CLI 的**声明清单**，`--tools ""` 不改变它，**不能用它校验内置工具是否禁用**；但它确实不影响其中 MCP 工具可见性。真正的"内置工具不可执行"仍靠 `--tools ""` + `--disallowedTools` 的运行时语义（未做带账号的尝试调用验证） | `init.tools` 校验路径**证伪**（原 P20 假设不成立）→ 不可据此声称机器校验通过 |
 
 ### 推翻调研假设的三处（按铁律显式标注）
 
 1. **P12 Windows 入口**：调研/方案沿用了 claude-code 的「Windows 必须直接可执行 `.exe`、只 `.cmd` 不合格」经验；本机 CodeBuddy CLI 实为 node 脚本，无 `.exe`。发现规则改为支持桌面内置路径 + 指定 node 运行时。已回写本文 §Set up、方案 §8.1、计划 §1.1。
 2. **P15/P5 最低版本依据**：claude-code 用 `--permission-prompts none` 定最低版本；cbc **无此参数**，最低版本改以 `--tools ""` / `--strict-mcp-config` / `--mcp-config` / stream-json 字段为准——此口径在第二轮核实已定，本次 `--help` 进一步坐实。
 3. **P19 identity 关联键**：曾在 CLI dist 中见到 `toolUseId` 字样，一度可能推翻 D10；深挖上下文确认它是内部 task/权限字段，`_meta["claudecode/toolUseId"]` 命名空间不存在，D10 不变。此「证伪的推翻」也记录在此，防止后来者重复踩坑。
+4. **P20 `init.tools` 机器校验（2026-11-25 运行时证伪）**：原设计假定「`--tools ""` 后 `system/init.tools` 里内置工具消失，可作机器校验」。零额度 A/B 握手实测（v2.185.0，`--max-turns 0`）显示带/不带 `--tools ""` 的 `init.tools` **完全相同（47 个，Bash/Read 仍在）**。因此 `init.tools` 是声明清单而非生效权限，不能据此校验内置工具禁用。MCP 工具在两种情况下都可见（P5b 坐实）。能力收口仍依赖 `--tools ""`/`--disallowedTools` 的运行时语义，但"用 init.tools 机器校验"这条路不成立——不要写测试声称它验证了禁用。证据：`temp/mcp-probe/tools-check/{a,b}.init.json`。
 
 ### 本阶段未闭环、留给 S2/S3 的项
 
@@ -260,3 +261,54 @@ workbuddy.ai/triggerSource, traceparent, baggage
 ## 交付归档状态（2026-11-24）
 
 老周确认交付归档。S1–S6 与 G6 全部闭环；代码基线 `feat/workbuddy-cli-s6` HEAD `e4330b75`。D10 路线 A 已实施，fail-closed 不变。合规形态为仅自用，不分发/托管。未 rebase、未打 tag；后续动作（rebase、真账号端到端工具调用）需另行决定。
+
+---
+
+## 2026-11-25 补充：Windows 桌面版交付与实测修正
+
+均为主机自用 fork 的交付改动，逐项经单测 / build / smoke 验证。
+
+### 已证实的结论（写入本文长期有效）
+
+1. **P5b 坐实，P20 部分证伪**（见 §P1~P20 与 §推翻调研假设）：`--tools ""` 不影响 MCP 工具可见性（真 CLI 零额度 A/B）；但 `system/init.tools` 不反映内置工具禁用（带/不带都 47 个），不能用作机器校验。
+2. **Windows 显式 CLI 路径的 node 脚本必须走 node runtime**：Windows `fs.accessSync(X_OK)` 对任意文件返回 true，D4 显式路径分支把完整版 CLI 的 node 脚本直接 spawn 会 `ENOENT`。改为仅 `.exe`/`.com` 直接执行，其余落到 node 运行时。实测 `--version` = 2.185.0。
+3. **D4 第 4 级发现（WorkBuddy node 工具链）与第 1b 级（PATH node 脚本 CLI）**：扫描 `~/.workbuddy/binaries/node/versions/*/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy` + 同版本 `node.exe`；PATH 目录里同样结构优先于工具链。老周另把 node 复制到 `D:/AIwork/adev-tools/node` 并置顶用户 PATH，D4 第 1b 级命中它，与 WorkBuddy 自带 node 解耦。登录态按约定共享 `~/.codebuddy`（注意 AI 会话注入的 `WORKBUDDY_CONFIG_DIR` 会让 CLI 读错配置根；桌面双击无此变量）。
+4. **打包版首启默认配置**：`electron/workbuddy-defaults.cjs` 在打包版首次启动时写一次 `settings.json`（opt-in 开 + 三槽位 `deep-model`/`balanced-model`/`balanced-model`），不动 BYOK factory 契约、dev 模式或已有记录。
+5. **模型白名单收窄**：老周指定 8 个 id（`fast-model`/`balanced-model`/`deep-model`/`hy4std`/`hy4flash`/`deepseek-v4.1-flash`/`glm-5.3`/`glm-5.3-flash`），CLI 实际支持 19 个，picker 只暴露这 8 个。见 `src/agent/workbuddy-cli/provider.ts`。
+6. **打包载荷两处修复**：update feed 指向自己的 fork `jackzw8/learnharness`（不再被官方 0.7.0 覆盖）；`build-server.mjs` 把 traced shikijs 闭包镜像到 standalone 根并做 resolve 断言（否则 SSR 代码高亮 `ERR_MODULE_NOT_FOUND`）。
+7. **MCP 工具"未暴露"问题（未改代码，仅定位）**：prober 截图报"没有工具暴露"。排查证明工具链本身通：工具经 `createInitialSystemMessage → toolsAdded → toLlmMessages 保留 → getCurrentTools → createToolBridge` 注入，bridge 用裸名注册、CLI 自动加 `mcp__learnharness__` 前缀。真正嫌疑是 **prompt 与注册表命名错位**：`prompts/prober/10-probe-doctrine.md` 让模型用 `quiz`/`explain`，但 prober 注册表（`tools.ts:314`）是 `probe`/`recall`；`list_sessions`/`list_propositions` 仅在 graphStore gate 开时注册；prompt 从未告知 MCP 前缀。模型按裸名找不到 → 报"没有工具"。等待老周决定是否修 prompt 命名与前缀说明；**真账号端到端工具调用仍未验证**。
+
+### 开发验证流程（本机约定）
+
+改代码 → 单测 → `npm run build` → `脚本/10_快速验证_仅server.bat` → （需要时）`脚本/09_快速验证_绿色版.bat` → 收尾。**默认不出安装包**；只有老周明确要求才打 NSIS。详见文档工作区 `脚本/README.md`。
+
+---
+
+## rebase 评估（2026-11-25，**仅评估，未执行**）
+
+老周要求先评估难度与方法、不改代码。只读检查结果：
+
+### 分叉规模（较 2026-11-24 的变化）
+
+- 共同祖先仍为 `cb25c8e`；`git rev-list --left-right --count HEAD...upstream/main` = **24 / 117**（fork 领先 24、落后 117；上次评估为 12/117，因本机交付新增 12 提交）。
+- fork 改动 **68** 文件，upstream 改动 **227** 文件，**双方都改的 9 个**：`components/model-catalog.ts`、`src/agent/models.ts`、`src/core/settings.ts`、`src/server/model-catalog.ts`、`src/server/settings-body.ts`、`src/core/index.ts`、`src/server/index.ts`、`electron/main.cjs`、`next.config.ts`。
+- 新增重叠的 2 个（`electron/main.cjs` 首启 seed、`next.config.ts` shikijs trace）都是本 fork 的桌面交付改动。
+
+### 文本冲突：0
+
+`git merge-tree --write-tree HEAD upstream/main` 无冲突，生成干净合并树 `fcc40ce`。抽查合并树：WorkBuddy 全部文件在、8 模型白名单在、D4 第 1b 级在、首启 seed 调用在、settings 的 `workbuddyCli` 字段与 parser 在、publish feed 仍指向 `jackzw8/learnharness`。
+
+### 语义风险点（文本无冲突 ≠ 安全）
+
+1. **`src/agent/models.ts`**：upstream 新增 `withCatalogOverlay` 包住内建 provider 注册；我们的 `createWorkBuddyCliProvider` / `createClaudeCodeProvider` 注册在其后、未被 overlay 包裹。合并树里位置正确，但需确认上游的 catalog-overlay 机制是否预期覆盖所有 provider（若后续功能依赖 overlay 对 external CLI 生效，这里会有功能差）。
+2. **`src/core/settings.ts` / `settings-body.ts`**：upstream 加了新的 appearance 字段（compactSessionList / transcriptMaxWidth / adaptiveQuestions）与严格解析；delta 形状兼容，我们的 `workbuddyCli` 分区保持独立，风险低但仍需全量 typecheck。
+3. **`electron/main.cjs`**：upstream 改了 22 行（updater/窗口相关），我们加了 7 行首启 seed；文本无冲突，但**首启 seed 必须在 `startServer` 之前**的时序不能因上游重构打乱——合并树里 seed 调用位置保持，需跑桌面 smoke 确认。
+4. **`next.config.ts`**：upstream 1 行、我们 7 行 shikijs include；合并后 build-server 的 resolve 断言必须仍通过。
+
+### 建议方法（若老周日后点头）
+
+1. **在独立分支做**：`git switch -c rebase/upstream-072 feat/workbuddy-cli-s6`（不动交付分支），`git rebase upstream/main`。
+2. 冲突预期为 0；若有语义冲突优先保 fork 定制（WorkBuddy 注册、首启 seed、publish feed、shikijs include）。
+3. rebase 后必跑：typecheck / lint / 全量单测（尤其 WorkBuddy 那批 + settings/resolution）、`npm run build`、`smoke-server --electron`；桌面行为用 `09_快速验证_绿色版.bat`。
+4. 不要在 rebase 里顺手改功能；确认后由老周决定是否把交付基线从 0.6.1 fork 迁到 0.7.0 base。
+5. 风险：upstream 0.7.0 的新 native provider / subscription / overlay 语义可能与 fork 的 BYOK + WorkBuddy 定制交叉；文本无冲突不代表行为兼容，验收必须实跑而非只看编译。
