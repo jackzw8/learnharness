@@ -172,6 +172,24 @@ export function toWorkBuddyArgs(input: WorkBuddyArgsInput): string[] {
  * reaching here is a declared tool. Returns null (fail closed) on any gap: a
  * forged/altered call cannot borrow an identity with different arguments.
  */
+/**
+ * Admit authenticated MCP calls that have NO streamed stdout intent. The CLI
+ * can retry a rejected tool call by issuing a corrected MCP call directly,
+ * without re-streaming a tool_use (captured: a probe intent with a missing
+ * required field was rejected, its tool_result echoed, then 3.3s later a
+ * complete MCP call arrived with intents=[]). Only used when NO intent exists
+ * at all -- if any intent is present, matchAdmissions stays strict so a forged
+ * call cannot slip past a real one. Trust here rests on the bridge's two gates:
+ * HTTP Authorization (timingSafeEqual) and the declared-tool whitelist.
+ * The authenticated call's name/arguments are authoritative.
+ */
+export function matchOrphanCalls(pending: readonly PendingToolCall[]): Array<{ call: PendingToolCall; intent: ToolCall }> {
+	return pending.map((call) => ({
+		call,
+		intent: { type: "toolCall" as const, id: call.id, name: call.name, arguments: call.arguments },
+	}));
+}
+
 export function matchAdmissions(
 	pending: readonly PendingToolCall[],
 	intents: readonly ToolCall[],
@@ -683,12 +701,21 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 			return;
 		}
 		this.clearAdmissionTimer();
+		// Orphan MCP call: the CLI retried a rejected tool with a corrected call
+		// but did not re-stream a tool_use, so there is no stdout intent at all.
+		// The bridge already authenticated the call and checked its tool name;
+		// admit it with the call's own name/args as the authoritative intent.
+		// Only when NO intent exists -- any real intent keeps strict matching.
+		const orphan = this.sourceCalls.length === 0;
+		if (orphan) admitDiag("orphan-admit", { calls: pending.map((c) => ({ id: c.id, name: c.name })) });
 		// Admit whatever MCP calls have actually reached the bridge. The CLI may
 		// stream TWO tool_use intents but only route ONE through the bridge (the
 		// other is handled internally); waiting for all intents to get a call
 		// deadlocks the turn. matchAdmissions pairs by identity+args, so admitting
 		// a subset is safe -- unmatched intents simply stay unexecuted.
-		const matched = matchAdmissions(pending, this.sourceCalls, (id) => this.turn.getIntentIdentity(id));
+		const matched = orphan
+			? matchOrphanCalls(pending)
+			: matchAdmissions(pending, this.sourceCalls, (id) => this.turn.getIntentIdentity(id));
 		if (!matched) {
 			// Keep the mismatch detail: this is a cross-process boundary and the
 			// two sides' names/args/identities are the only useful evidence when a

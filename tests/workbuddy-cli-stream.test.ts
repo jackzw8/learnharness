@@ -19,6 +19,7 @@ import type { RunWorkBuddyCli } from "../src/agent/workbuddy-cli/stream.ts";
 import {
 	createWorkBuddyStreamFunction,
 	matchAdmissions,
+	matchOrphanCalls,
 	needsAdmissionGrace,
 	redactSensitive,
 	toEffort,
@@ -226,6 +227,26 @@ test("matchAdmissions pairs by name+args when the CLI message id matches nothing
 	assert.ok(matched, "an exact name+args match is sufficient");
 	assert.equal(matched[0]!.intent.id, "call_01_x");
 	assert.equal(matched[0]!.intent.name, "ls"); // authenticated call's name
+});
+
+test("orphan MCP calls (CLI retry with no stdout intent) are admitted from the call itself", () => {
+	// Captured 2026-11-26: a probe intent with a missing required field was
+	// rejected and echoed as a tool_result; 3.3s later the CLI sent a corrected
+	// MCP call directly, with NO streamed tool_use intent for it. The bridge has
+	// already authenticated the call and checked the tool name, so the call's own
+	// name/args are authoritative.
+	const pending = [{ id: "msg-retry", name: "probe", arguments: { question: "q", correctAnswer: "a" } }] as Parameters<typeof matchOrphanCalls>[0];
+	const matched = matchOrphanCalls(pending);
+	assert.equal(matched.length, 1);
+	assert.equal(matched[0]!.intent.id, "msg-retry");
+	assert.equal(matched[0]!.intent.name, "probe");
+	assert.deepEqual(matched[0]!.intent.arguments, { question: "q", correctAnswer: "a" });
+	assert.equal(matched[0]!.call, pending[0], "the authenticated call object is preserved");
+	// Multiple orphan calls are each paired independently.
+	assert.equal(matchOrphanCalls([
+		{ id: "m1", name: "probe", arguments: { q: 1 } },
+		{ id: "m1", name: "recall", arguments: { q: 2 } },
+	]).length, 2);
 });
 
 test("matchAdmissions fails closed on altered arguments, gaps, or reuse", () => {
