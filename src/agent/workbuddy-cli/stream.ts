@@ -613,11 +613,11 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		if (this.stopping || this.turn.finished || !this.sourceComplete) return;
 		const pending = this.bridge.getPendingToolCalls();
 		if (pending.length === 0) return;
-		// Wait for the WHOLE batch before admitting. The CLI parks each MCP call as
-		// it reaches the bridge, so a message with two tools can arrive one at a
-		// time; admitting the first slice finishes the turn and the second call is
-		// then dropped (turn.finished) -- the CLI waits forever for its result.
-		if (pending.length < this.sourceCalls.length) return;
+		// Admit whatever MCP calls have actually reached the bridge. The CLI may
+		// stream TWO tool_use intents but only route ONE through the bridge (the
+		// other is handled internally); waiting for all intents to get a call
+		// deadlocks the turn. matchAdmissions pairs by identity+args, so admitting
+		// a subset is safe -- unmatched intents simply stay unexecuted.
 		const matched = matchAdmissions(pending, this.sourceCalls, (id) => this.turn.getIntentIdentity(id));
 		if (!matched) {
 			this.fail("WorkBuddy CLI compatibility error: MCP call does not match its streamed tool intent");
