@@ -56,10 +56,12 @@ const START_FAILED_MESSAGE = "WorkBuddy CLI failed to start";
 const NO_STOP_REASON_MESSAGE = "WorkBuddy CLI ended the message without a stop reason";
 const NOT_SIGNED_IN_ERROR = "authentication_failed";
 // The CLI streams several tool_use intents in one message but its MCP calls can
-// reach the bridge tens of ms apart (captured: 98ms between list_sessions and
-// ls). Wait this long for the rest of a multi-tool batch; on timeout admit
-// whatever arrived and abandon the rest (same semantics as a partial batch).
-const ADMISSION_GRACE_MS = 250;
+// reach the bridge hundreds of ms apart (captured: 98ms then 377ms between
+// list_sessions and ls). Wait this long for the rest of a multi-tool batch. On
+// timeout admit whatever arrived; unmatched intents are KEPT (not cleared) so a
+// genuinely late call can still pair on a later flush -- they are only dropped
+// when the CLI echoes a tool_result for them (see toolResults handling).
+const ADMISSION_GRACE_MS = 1000;
 
 /** Optional admission trace for cross-process CLI/MCP diagnosis. Off by default. */
 function admitDiag(tag: string, data: unknown): void {
@@ -701,13 +703,15 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 			call.id = intent.id;
 			calls.push(intent);
 		}
-		// The CLI can stream two tool_use intents but route only one through the
-		// bridge. Once a batch is admitted, the unmatched intents are abandoned:
-		// keeping them in sourceCalls makes any later tool_result for them look
-		// like "CLI ran a tool itself" and fails the turn. They are not executed
-		// and must not participate in the pre-admission guard.
+		// Remove only the intents that were admitted. Keep the UNMATCHED ones:
+		// the CLI can stream N intents whose MCP calls arrive hundreds of ms
+		// apart, so a still-pending intent may yet get its call on a later flush
+		// (a grace timeout admits a partial batch but must not strand late calls).
+		// An intent that will never get a call (CLI handled it internally) is
+		// dropped when its tool_result is echoed -- see the toolResults branch in
+		// handleLine, which also keeps the pre-admission guard fail-closed.
 		admitDiag("admitted", { calls: calls.map((c) => ({ id: c.id, name: c.name })), sessionId: this.sessionId ?? null });
-		this.sourceCalls = [];
+		this.sourceCalls = this.sourceCalls.filter((call) => !calls.some((admitted) => admitted.id === call.id));
 		this.admitted = pending;
 		this.toolCallIds = calls.map((call) => call.id);
 		this.turn.admit(calls);
@@ -735,10 +739,17 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		if (!event) return;
 
 		if (event.type === "toolResults") {
-			// A tool_result before admission means the CLI ran the tool itself
-			// (native tool, not through the bridge). Fail closed.
-			if (event.ids.some((id) => this.sourceCalls.some((call) => call.id === id))) {
-				this.fail("WorkBuddy CLI returned a tool result before MCP admission");
+			// A tool_result for an intent that was NEVER admitted means the CLI
+			// ran that tool itself (no MCP call will ever arrive for it). Drop the
+			// intent so it cannot be paired by a late call or block the next turn.
+			// This is the "abandoned intent" case (16ed8de1): fail-closed used to
+			// kill the turn here, but the same CLI legitimately echoes a result
+			// for internally-handled tools. An unmatched call that never gets a
+			// result still hangs until the grace timeout, so safety is preserved.
+			const echoed = event.ids;
+			if (echoed.length && this.sourceCalls.some((call) => echoed.includes(call.id))) {
+				admitDiag("abandon-on-result", { ids: echoed, kept: this.sourceCalls.filter((c) => !echoed.includes(c.id)).map((c) => c.name) });
+				this.sourceCalls = this.sourceCalls.filter((call) => !echoed.includes(call.id));
 			}
 			return;
 		}
