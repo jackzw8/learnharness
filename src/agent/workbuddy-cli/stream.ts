@@ -640,7 +640,12 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 			call.id = intent.id;
 			calls.push(intent);
 		}
-		this.sourceCalls = this.sourceCalls.filter((call) => !calls.some((admitted) => admitted.id === call.id));
+		// The CLI can stream two tool_use intents but route only one through the
+		// bridge. Once a batch is admitted, the unmatched intents are abandoned:
+		// keeping them in sourceCalls makes any later tool_result for them look
+		// like "CLI ran a tool itself" and fails the turn. They are not executed
+		// and must not participate in the pre-admission guard.
+		this.sourceCalls = [];
 		this.admitted = pending;
 		this.toolCallIds = calls.map((call) => call.id);
 		this.turn.admit(calls);
