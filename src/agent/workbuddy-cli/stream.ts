@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,6 +55,15 @@ const MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
 const START_FAILED_MESSAGE = "WorkBuddy CLI failed to start";
 const NO_STOP_REASON_MESSAGE = "WorkBuddy CLI ended the message without a stop reason";
 const NOT_SIGNED_IN_ERROR = "authentication_failed";
+
+/** Optional admission trace for cross-process CLI/MCP diagnosis. Off by default. */
+function admitDiag(tag: string, data: unknown): void {
+	const file = process.env.WB_ADMIT_LOG;
+	if (!file) return;
+	try {
+		appendFileSync(file, `[${new Date().toISOString()}] [${tag}] ${JSON.stringify(data)}\n`);
+	} catch { /* diagnostics must never affect the turn */ }
+}
 
 /** True only when the text parses as one complete JSON object (no trailing junk). */
 function parsesAsObject(text: string): boolean {
@@ -616,6 +626,11 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 
 	/** Only authenticated MCP requests, never stdout intent alone, admit side effects. */
 	flushAdmissions(): void {
+		admitDiag("flush-enter", {
+			stopping: this.stopping, finished: this.turn.finished, sourceComplete: this.sourceComplete,
+			pending: this.bridge.getPendingToolCalls().map((c) => ({ id: c.id, name: c.name, args: c.arguments })),
+			intents: this.sourceCalls.map((c) => ({ id: c.id, name: c.name, args: c.arguments })),
+		});
 		if (this.stopping || this.turn.finished || !this.sourceComplete) return;
 		const pending = this.bridge.getPendingToolCalls();
 		if (pending.length === 0) return;
@@ -645,6 +660,7 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		// keeping them in sourceCalls makes any later tool_result for them look
 		// like "CLI ran a tool itself" and fails the turn. They are not executed
 		// and must not participate in the pre-admission guard.
+		admitDiag("admitted", { calls: calls.map((c) => ({ id: c.id, name: c.name })), sessionId: this.sessionId ?? null });
 		this.sourceCalls = [];
 		this.admitted = pending;
 		this.toolCallIds = calls.map((call) => call.id);
