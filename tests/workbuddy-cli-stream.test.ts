@@ -198,6 +198,20 @@ test("matchAdmissions uses the authenticated call name even if stdout renamed it
 	assert.equal(matched[0]!.intent.id, "tu_1");
 });
 
+test("matchAdmissions pairs by name+args when the CLI message id matches nothing", () => {
+	// Captured from a real turn: the parked call carried a fresh message id that
+	// no streamed intent had, but name+args were identical.
+	const intents = [{ type: "toolCall" as const, id: "call_01_x", name: "ls", arguments: {} }];
+	const matched = matchAdmissions(
+		[{ id: "01a21604688276a5a0da6a83874079c0", name: "ls", arguments: {} }],
+		intents,
+		() => "some-other-message-id",
+	);
+	assert.ok(matched, "an exact name+args match is sufficient");
+	assert.equal(matched[0]!.intent.id, "call_01_x");
+	assert.equal(matched[0]!.intent.name, "ls"); // authenticated call's name
+});
+
 test("matchAdmissions fails closed on altered arguments, gaps, or reuse", () => {
 	const intents = [
 		{ type: "toolCall" as const, id: "tu_a", name: "probe", arguments: { topic: "x" } },
@@ -216,9 +230,10 @@ test("matchAdmissions fails closed on altered arguments, gaps, or reuse", () => 
 		{ id: "msg-1", name: "probe", arguments: { topic: "x" } },
 		{ id: "msg-1", name: "probe", arguments: { topic: "forged" } },
 	], intents, identity), null);
-	// Wrong identity fails.
+	// A different identity is tolerated when name+args match exactly (the bridge
+	// authenticates the call); but a different identity AND payload fails closed.
 	assert.equal(matchAdmissions([
-		{ id: "msg-2", name: "probe", arguments: { topic: "x" } },
+		{ id: "msg-2", name: "probe", arguments: { topic: "unknown" } },
 	], intents, identity), null);
 	// Two calls cannot consume a single intent.
 	assert.equal(matchAdmissions([

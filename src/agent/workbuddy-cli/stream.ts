@@ -151,10 +151,16 @@ export function matchAdmissions(
 	const used = new Set<ToolCall>();
 	const result: Array<{ call: PendingToolCall; intent: ToolCall }> = [];
 	for (const call of pending) {
-		const intent = intents.find((candidate) =>
-			!used.has(candidate)
-			&& (candidate.id === call.id || intentIdentity(candidate.id) === call.id)
-			&& isDeepStrictEqual(candidate.arguments, call.arguments));
+		// Two pairing tiers, both fail closed:
+		//  1. identity + arguments — the CLI may rewrite a tool's name between
+		//     stdout and the MCP call (captured `ls` -> `list_sessions`).
+		//  2. name + arguments — the CLI's messageId is sometimes a fresh value
+		//     that matches no intent identity (captured on a real turn), but the
+		//     bridge already authenticated the call and rejected undeclared tools.
+		const identityMatch = (candidate: ToolCall) => candidate.id === call.id || intentIdentity(candidate.id) === call.id;
+		const argsMatch = (candidate: ToolCall) => isDeepStrictEqual(candidate.arguments, call.arguments);
+		const intent = intents.find((candidate) => !used.has(candidate) && identityMatch(candidate) && argsMatch(candidate))
+			?? intents.find((candidate) => !used.has(candidate) && candidate.name === call.name && argsMatch(candidate));
 		if (!intent) return null;
 		used.add(intent);
 		// The authenticated MCP call is authoritative for the callable name;
@@ -620,7 +626,10 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		// a subset is safe -- unmatched intents simply stay unexecuted.
 		const matched = matchAdmissions(pending, this.sourceCalls, (id) => this.turn.getIntentIdentity(id));
 		if (!matched) {
-			this.fail("WorkBuddy CLI compatibility error: MCP call does not match its streamed tool intent");
+			// Keep the mismatch detail: this is a cross-process boundary and the
+			// two sides' names/args/identities are the only useful evidence when a
+			// CLI version silently changes its MCP transport shape.
+			this.fail(`WorkBuddy CLI compatibility error: MCP call does not match its streamed tool intent (calls=${JSON.stringify(pending.map((c) => ({ id: c.id, name: c.name, args: c.arguments })))} intents=${JSON.stringify(this.sourceCalls.map((c) => ({ id: c.id, name: c.name, args: c.arguments, mid: this.turn.getIntentIdentity(c.id) })))})`);
 			return;
 		}
 		const calls: ToolCall[] = [];
