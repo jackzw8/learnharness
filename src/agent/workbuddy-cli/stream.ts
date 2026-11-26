@@ -347,6 +347,12 @@ class WorkBuddyTurn {
 				return;
 			}
 			case "toolUse": {
+				// Fork-local (2026-11-26): the CLI reuses the SAME block index for
+				// consecutive tool_use blocks in one message (captured: list_sessions
+				// then ls, both index 2, only one block_stop). Finalize the previous
+				// block before registering the new one, otherwise it is overwritten
+				// and its arguments concatenate onto the next tool's JSON.
+				if (this.toolBlocks.has(index)) this.closeToolBlock(index);
 				if (!block.name.startsWith(`mcp__${BRIDGE_SERVER_NAME}__`)) {
 					// A bare harness-tool call has no MCP bridge tool; the CLI
 					// answers with an error and the model retries with the prefix.
@@ -363,22 +369,25 @@ class WorkBuddyTurn {
 		}
 	}
 
+	/** Finalize one still-open tool block into an intent, clearing its argument buffer. */
+	private closeToolBlock(index: number): void {
+		const block = this.toolBlocks.get(index);
+		if (!block || block.type !== "toolCall") return;
+		Object.assign(block, parseToolCallArguments(this.partialJson.get(index) ?? ""));
+		this.partialJson.delete(index);
+		this.toolBlocks.delete(index);
+		this.intentIdentities.set(block.id, this.currentMessageId);
+		this.intents.push(block);
+	}
+
 	/**
-	 * Fork-local (2026-11-25): close any tool block that never received its own
-	 * content_block_stop. Captured from a real turn: one assistant message
-	 * emitting two tool_use blocks sent a stop for index 2 only, so the second
-	 * call (idx 3) never became an intent -- it was never admitted, and the CLI
-	 * waited forever for a result. message_stop ends the message, so every
-	 * still-open tool block is final by definition.
+	 * Fork-local (2026-11-25/26): close tool blocks that never received their own
+	 * content_block_stop. The CLI reuses one index across consecutive tool calls,
+	 * so a block may only be finalized when the next one starts or the message
+	 * ends. Either way its accumulated arguments are complete at that point.
 	 */
 	flushOpenBlocks(): void {
-		for (const [index, block] of [...this.toolBlocks]) {
-			Object.assign(block, parseToolCallArguments(this.partialJson.get(index) ?? ""));
-			this.partialJson.delete(index);
-			this.toolBlocks.delete(index);
-			this.intentIdentities.set(block.id, this.currentMessageId);
-			this.intents.push(block);
-		}
+		for (const index of [...this.toolBlocks.keys()]) this.closeToolBlock(index);
 		this.contentIndexes.clear();
 	}
 

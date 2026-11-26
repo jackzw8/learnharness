@@ -234,9 +234,9 @@ test("tool blocks missing their own content_block_stop still become intents", as
 	const blockStop = (index: number) => JSON.stringify({ type: "stream_event", event: { type: "content_block_stop", index } });
 	const { stream } = runTurn(t, [
 		ev.start(),
+		// Real CLI quirk: consecutive tools share index 2 and only one gets a stop.
 		start(2, "tu_a", "mcp__learnharness__list_sessions"), delta(2, "{}"),
-		start(3, "tu_b", "mcp__learnharness__ls"), delta(3, "{}"),
-		// Real CLI quirk: only the first tool block gets a stop.
+		start(2, "tu_b", "mcp__learnharness__ls"), delta(2, '{"path":"/x"}'),
 		blockStop(2),
 		ev.delta("tool_use"), ev.delta("end_turn"), ev.stop(),
 	], controller.signal);
@@ -249,7 +249,7 @@ test("tool blocks missing their own content_block_stop still become intents", as
 	// Both intents are known, so the batch is valid and stays pending; an
 	// "invalid tool batch" failure would mean the second call was dropped.
 	const messages = events.filter((e) => e.type === "error").map((e) => (e as Extract<AssistantMessageEvent, { type: "error" }>).error.errorMessage ?? "");
-	assert.ok(!messages.some((m) => /invalid tool batch/i.test(m)), `unexpected: ${messages.join(" | ")}`);
+	assert.ok(!messages.some((m) => /invalid tool batch|Unexpected non-whitespace|Invalid arguments/i.test(m)), `unexpected: ${messages.join(" | ")}`);
 	assert.equal(events.filter((e) => e.type === "toolcall_end").length, 0, "nothing executes without admission");
 });
 
