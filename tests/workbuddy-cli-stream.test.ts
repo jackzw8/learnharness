@@ -19,6 +19,7 @@ import type { RunWorkBuddyCli } from "../src/agent/workbuddy-cli/stream.ts";
 import {
 	createWorkBuddyStreamFunction,
 	matchAdmissions,
+	needsAdmissionGrace,
 	redactSensitive,
 	toEffort,
 	toWorkBuddyArgs,
@@ -182,6 +183,21 @@ test("matchAdmissions pairs multiple tools sharing one message identity, by argu
 	// Paired by arguments (identity alone is ambiguous), each intent once.
 	assert.deepEqual(matched.map((m) => m.intent.id), ["tu_b", "tu_a"]);
 	assert.deepEqual(matched.map((m) => m.call.name), ["quiz", "list_sessions"]);
+});
+
+test("multi-tool batch waits for late MCP calls, but a timeout admits the partial batch", () => {
+	// Captured regression (2026-11-26): one message streamed list_sessions + ls,
+	// but their MCP calls reached the bridge 98ms apart. Admitting on the first
+	// call cleared sourceCalls, stranding ls -> CLI waited forever, turns=0.
+	// Wait while the batch is still arriving; force (grace timeout) ends the wait.
+	assert.equal(needsAdmissionGrace(1, 2, false), true, "first of two calls waits for its sibling");
+	assert.equal(needsAdmissionGrace(2, 2, false), false, "both calls present -> admit together");
+	assert.equal(needsAdmissionGrace(1, 2, true), false, "timeout admits the partial batch");
+	assert.equal(needsAdmissionGrace(1, 1, false), false, "single-tool turn never waits");
+	assert.equal(needsAdmissionGrace(0, 2, false), false, "no pending call is the caller's early return");
+	// A batch where only one intent ever routes through the bridge must not be
+	// blocked forever: the timeout (force) always breaks the grace wait.
+	assert.equal(needsAdmissionGrace(1, 3, true), false, "forced admit of abandoned intents");
 });
 
 test("matchAdmissions uses the authenticated call name even if stdout renamed it", () => {

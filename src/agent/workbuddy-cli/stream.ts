@@ -55,6 +55,11 @@ const MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
 const START_FAILED_MESSAGE = "WorkBuddy CLI failed to start";
 const NO_STOP_REASON_MESSAGE = "WorkBuddy CLI ended the message without a stop reason";
 const NOT_SIGNED_IN_ERROR = "authentication_failed";
+// The CLI streams several tool_use intents in one message but its MCP calls can
+// reach the bridge tens of ms apart (captured: 98ms between list_sessions and
+// ls). Wait this long for the rest of a multi-tool batch; on timeout admit
+// whatever arrived and abandon the rest (same semantics as a partial batch).
+const ADMISSION_GRACE_MS = 250;
 
 /** Optional admission trace for cross-process CLI/MCP diagnosis. Off by default. */
 function admitDiag(tag: string, data: unknown): void {
@@ -63,6 +68,17 @@ function admitDiag(tag: string, data: unknown): void {
 	try {
 		appendFileSync(file, `[${new Date().toISOString()}] [${tag}] ${JSON.stringify(data)}\n`);
 	} catch { /* diagnostics must never affect the turn */ }
+}
+
+/**
+ * True while a multi-tool batch is still arriving: one CLI message streams N
+ * tool_use intents but its MCP calls reach the bridge at different times. Admit
+ * early and the late calls find no intent. Wait until pending catches up, or
+ * `force` (the grace timeout) admits whatever is present. A pending count of 0
+ * is handled by the caller before this check.
+ */
+export function needsAdmissionGrace(pendingCount: number, intentCount: number, force: boolean): boolean {
+	return !force && pendingCount > 0 && pendingCount < intentCount;
 }
 
 /** True only when the text parses as one complete JSON object (no trailing junk). */
@@ -511,6 +527,8 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 	private signal: AbortSignal | undefined;
 	private sourceCalls: ToolCall[] = [];
 	private sourceComplete = false;
+	/** Multi-tool batch grace: admit once all expected calls arrive, or on timeout. */
+	private admissionTimer: NodeJS.Timeout | undefined;
 	private admitted: PendingToolCall[] = [];
 	private readonly cancelledIds = new Set<string>();
 	private pendingError: string | undefined;
@@ -589,6 +607,7 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		removeWorkBuddyLiveProcess(this);
 		if (this.stopping || this.closed) return;
 		this.stopping = true;
+		this.clearAdmissionTimer();
 		this.contextProbe.close();
 		if (!this.child.killed) this.child.kill();
 		this.killTimer = setTimeout(() => { if (!this.closed) this.child.kill("SIGKILL"); }, 1000);
@@ -624,16 +643,43 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 			intent.id !== call.id && this.turn.getIntentIdentity(intent.id) !== identity);
 	}
 
+	private clearAdmissionTimer(): void {
+		if (this.admissionTimer) {
+			clearTimeout(this.admissionTimer);
+			this.admissionTimer = undefined;
+		}
+	}
+
 	/** Only authenticated MCP requests, never stdout intent alone, admit side effects. */
-	flushAdmissions(): void {
+	flushAdmissions(force = false): void {
 		admitDiag("flush-enter", {
-			stopping: this.stopping, finished: this.turn.finished, sourceComplete: this.sourceComplete,
+			force, stopping: this.stopping, finished: this.turn.finished, sourceComplete: this.sourceComplete,
 			pending: this.bridge.getPendingToolCalls().map((c) => ({ id: c.id, name: c.name, args: c.arguments })),
 			intents: this.sourceCalls.map((c) => ({ id: c.id, name: c.name, args: c.arguments })),
 		});
 		if (this.stopping || this.turn.finished || !this.sourceComplete) return;
 		const pending = this.bridge.getPendingToolCalls();
 		if (pending.length === 0) return;
+		// One CLI message can stream several tool_use intents whose MCP calls
+		// reach the bridge at different times (captured: list_sessions then ls,
+		// 98ms apart). Admitting the first call alone clears sourceCalls below,
+		// leaving a late call with no intent to match -> the held child waits
+		// forever. Give the rest of the batch a short window; on timeout admit
+		// whatever arrived (a partial batch is safe -- matchAdmissions pairs by
+		// identity+args, and unmatched intents are abandoned).
+		if (needsAdmissionGrace(pending.length, this.sourceCalls.length, force)) {
+			if (!this.admissionTimer) {
+				admitDiag("grace-wait", { pending: pending.length, intents: this.sourceCalls.length });
+				this.admissionTimer = setTimeout(() => {
+					this.admissionTimer = undefined;
+					admitDiag("grace-timeout", { pending: this.bridge.getPendingToolCalls().length, intents: this.sourceCalls.length });
+					this.flushAdmissions(true);
+				}, ADMISSION_GRACE_MS);
+				this.admissionTimer.unref();
+			}
+			return;
+		}
+		this.clearAdmissionTimer();
 		// Admit whatever MCP calls have actually reached the bridge. The CLI may
 		// stream TWO tool_use intents but only route ONE through the bridge (the
 		// other is handled internally); waiting for all intents to get a call
@@ -728,6 +774,7 @@ class WorkBuddyProcess implements WorkBuddyLiveProcess {
 		// A closed child can never serve a continuation; mark it so a later
 		// admission/continuation cannot mistake this object for a live process.
 		this.stopping = true;
+		this.clearAdmissionTimer();
 		this.contextProbe.close();
 		clearTimeout(this.killTimer);
 		removeWorkBuddyLiveProcess(this);
