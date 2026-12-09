@@ -29,3 +29,10 @@ xai-credentials.json*
 
 # dev-fresh launcher scratch (fresh-user sim): disposable per launch
 .fresh-data/
+
+# local browser-verification artifacts (playwright-cli snapshots)
+.playwright-cli/
+*-check.yaml
+settings-zh.yaml
+appearance-zh.yaml
+after-toggle.yaml

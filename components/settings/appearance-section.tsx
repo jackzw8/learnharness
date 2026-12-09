@@ -53,6 +53,7 @@ import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
 import { ThemeCards } from "./theme-cards.tsx";
 import { CommitInput, SettingsMenuTrigger, SettingsRow, Toggle } from "./controls.tsx";
+import { readUiLanguage, writeUiLanguage } from "./language.ts";
 
 /** The slider position past the last width step: Full (no cap). */
 const TRANSCRIPT_FULL_POSITION = TRANSCRIPT_WIDTH_MAX_REM + TRANSCRIPT_WIDTH_STEP_REM;
@@ -266,6 +267,9 @@ export function AppearanceSection({
 	// reproduced 2026-09-26) → the curated fallback; a list = the deduped
 	// families. enumEmpty distinguishes WHY it fell back, for the footer.
 	const [fontMenuOpen, setFontMenuOpen] = useState(false);
+	// Device-local UI language, independent of the settings record (so an
+	// upstream settings-schema change can never conflict with this row).
+	const [uiLanguage, setUiLanguage] = useState(readUiLanguage);
 	const [localFonts, setLocalFonts] = useState<string[] | null | undefined>(undefined);
 	const [enumEmpty, setEnumEmpty] = useState(false);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
@@ -384,6 +388,13 @@ export function AppearanceSection({
 				</div>
 			</div>
 			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Typography</p>
+			<SettingsRow label="Interface language" hint="Applies to interface labels only" testid="row-ui-language">
+				<Toggle
+					checked={uiLanguage === "zh"}
+					label="Chinese interface"
+					onChange={(on) => { const next = on ? "zh" : "en"; setUiLanguage(next); writeUiLanguage(next); }}
+				/>
+			</SettingsRow>
 			<SettingsRow
 				label="Reading font"
 				hint={`Empty = ${DEFAULT_READING_FONT}`}
