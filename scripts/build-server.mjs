@@ -165,7 +165,11 @@ for (const asset of [
 //    a real require.resolve from the bundle's location: a future trace change
 //    that breaks this path fails the build here instead of at runtime.
 const tracedShikiRoot = path.join(STANDALONE, ".next", "node_modules");
-const shikiDir = fs.readdirSync(tracedShikiRoot).find((name) => /^shiki-[0-9a-f]+$/.test(name));
+// Upstream 0.8.0 hoists shiki to a top-level dependency, so a valid payload
+// may have no .next/node_modules at all (e.g. the payload test fixtures).
+const shikiDir = exists(tracedShikiRoot)
+	? fs.readdirSync(tracedShikiRoot).find((name) => /^shiki-[0-9a-f]+$/.test(name))
+	: undefined;
 if (shikiDir) {
 	const bundleDir = path.join(tracedShikiRoot, shikiDir, "dist");
 	const tracedNested = path.join(STANDALONE, "node_modules", "@streamdown", "code", "node_modules");
