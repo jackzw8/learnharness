@@ -388,10 +388,10 @@ export function AppearanceSection({
 				</div>
 			</div>
 			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Typography</p>
-			<SettingsRow label="Interface language" hint="Applies to interface labels only" testid="row-ui-language">
+			<SettingsRow label="the Chinese language" hint="Applies to interface labels only" testid="row-ui-language">
 				<Toggle
 					checked={uiLanguage === "zh"}
-					label="Chinese interface"
+					label="the Chinese language"
 					onChange={(on) => { const next = on ? "zh" : "en"; setUiLanguage(next); writeUiLanguage(next); }}
 				/>
 			</SettingsRow>

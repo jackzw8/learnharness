@@ -1,33 +1,42 @@
 /**
- * Self-use Chinese UI dictionary (2026-12-09). 50 framework strings only.
+ * Self-use Chinese UI dictionary (2026-12-09). Framework strings only.
  *
- * Deliberately curated, not machine-generated: entries come from the app's
- * own rendered labels. Teaching content, questions, model output and user
- * data are NEVER listed here — the patch matches whole strings exactly, so
- * nothing outside this map can be translated.
- *
+ * Curated by walking the actual Settings surface and the app chrome.
+ * Whole-string exact matching: teaching content, questions, model output,
+ * user data, brand names, model ids and theme names are never translated.
  * Adding an entry is the whole workflow when upstream adds a new label:
  * see the English text on screen, add one line here.
  */
 export const ZH_MAP: Readonly<Record<string, string>> = {
-	// Global navigation and chrome
+	// ── Global chrome and navigation ────────────────────────────────────────
 	"Settings": "设置",
+	"Settings sections": "设置分区",
+	"Close settings": "关闭设置",
 	"Sessions": "会话",
 	"Teaching": "教学",
 	"Practice": "练习",
+	"Teach": "教学",
+	"All": "全部",
+	"Home": "首页",
 	"General": "常规",
 	"Providers": "服务商",
 	"Agent": "代理",
 	"Appearance": "外观",
 	"Graph": "知识图谱",
 	"Keyboard": "快捷键",
+	"Models": "模型",
 	"Core plugins": "核心插件",
 	"Community plugins": "社区插件",
 	"Stored on this device": "存储在本设备",
+	"Background agents": "后台代理",
+	"Background": "后台",
+	"Knowledge graph": "知识图谱",
+	"Chains": "知识链",
 
-	// Common actions
+	// ── Common actions ──────────────────────────────────────────────────────
 	"Cancel": "取消",
 	"Close": "关闭",
+	"Close Browse": "关闭浏览",
 	"Continue": "继续",
 	"Retry": "重试",
 	"Dismiss": "忽略",
@@ -39,28 +48,171 @@ export const ZH_MAP: Readonly<Record<string, string>> = {
 	"Submit answer": "提交答案",
 	"Show folders": "显示文件夹",
 	"View default": "查看默认值",
+	"Save": "保存",
+	"Save key": "保存密钥",
+	"Delete": "删除",
+	"Delete key": "删除密钥",
+	"Remove": "移除",
+	"Clear": "清除",
+	"Reset": "重置",
+	"Reset all": "全部重置",
+	"Reset all to defaults": "全部恢复默认",
+	"Discard changes": "放弃修改",
+	"Keep editing": "继续编辑",
+	"Rebind": "重新绑定",
+	"Continue with ChatGPT": "继续使用 ChatGPT",
+	"Connect": "连接",
+	"Disconnect account": "断开账户",
 
-	// Settings rows and status
+	// ── Settings: agents, keys, models ──────────────────────────────────────
+	"API key": "API 密钥",
+	"Base URL": "基础地址",
+	"Choose a model": "选择模型",
+	"Agent thinking": "代理思考",
+	"Cache retention": "缓存保留",
+	"Compaction threshold": "压缩阈值",
+	"Concurrent worker requests": "并发工作请求数",
+	"Context": "上下文",
+	"Custom endpoint": "自定义端点",
+	"Custom endpoint API key": "自定义端点 API 密钥",
+	"Custom endpoint authentication": "自定义端点认证",
+	"Custom endpoint base URL": "自定义端点基础地址",
+	"Custom endpoint model IDs": "自定义端点模型 ID",
+	"Model": "模型",
+	"Model API keys": "模型 API 密钥",
+	"Model catalog": "模型目录",
+	"Refresh model catalog": "刷新模型目录",
+	"Authentication": "认证",
+	"External CLI": "外部 CLI",
+	"Subscriptions": "订阅",
+	"System prompts": "系统提示词",
+	"Tools": "工具",
+	"Prompt display": "提示词显示",
+	"Reasoning effort: Not supported": "推理强度：不支持",
+	"Reasoning effort: Supported": "推理强度：支持",
+	"Reasoning effort: Use reported": "推理强度：使用报告值",
+	"Include reasoning in token estimates (OpenAI Responses only)": "令牌估算包含推理过程（仅 OpenAI Responses）",
+
+	// ── Settings: dictation ─────────────────────────────────────────────────
+	"Dictation": "语音输入",
+	"Dictation engine": "语音识别引擎",
+	"Dictation language": "语音识别语言",
+	"Engine": "引擎",
+	"Speech model download": "语音模型下载",
+	"Transcription server": "转录服务",
+	"Transcription server base URL": "转录服务基础地址",
+	"Transcription server key": "转录服务密钥",
+	"Transcription server model": "转录服务模型",
+	"Deepgram API key": "Deepgram API 密钥",
+	"Groq dictation model": "Groq 语音识别模型",
+
+	// ── Settings: search ────────────────────────────────────────────────────
+	"Search": "搜索",
+	"Search engine": "搜索引擎",
+	"Search plugins": "搜索插件",
+	"OpenAI privacy": "OpenAI 隐私",
+	"OpenAI-compatible API base, including /v1 if required": "兼容 OpenAI 的 API 地址，必要时包含 /v1",
+
+	// ── Settings: appearance ────────────────────────────────────────────────
 	"Theme": "主题",
 	"Typography": "排版",
 	"Code ligatures": "代码连字",
 	"Session names in serif": "会话名使用衬线体",
 	"Compact session list": "紧凑会话列表",
 	"Start expanded": "默认展开",
-	"Sources": "资料来源",
+	"Reading font": "阅读字体",
+	"Reading font size": "阅读字号",
+	"Choose from your installed fonts": "从已安装字体中选择",
+	"Heading weight": "标题字重",
+	"Transcript width": "对话宽度",
+	"Adapt question layout": "自适应问题布局",
+	"the Chinese language": "中文语言",
+	"Applies to interface labels only": "仅应用于界面标签",
+	"Full": "全宽",
+	"Default": "默认",
+
+	// ── Settings: graph ─────────────────────────────────────────────────────
+	"Graph rendering": "图谱渲染",
+	"Graph tools": "图谱工具",
+	"Extraction": "抽取",
+	"Extraction chunk budget": "抽取分块预算",
+	"Why explanations": "原因说明",
+	"How both tutors check your understanding": "两位导师如何检查你的理解",
+	"Quizzing": "测验",
+	"Quizzing mechanics": "测验机制",
+
+	// ── Settings: file access ───────────────────────────────────────────────
+	"File access": "文件访问",
+	"Allowed folder path": "允许的文件夹路径",
+	"Restrict to listed folders": "仅限列出的文件夹",
+	"Add folder": "添加文件夹",
+	"Browse": "浏览",
+	"Open browser": "打开浏览器",
+
+	// ── Settings: plugins ───────────────────────────────────────────────────
+	"Installed plugins": "已安装插件",
+	"Community catalog": "社区目录",
+	"Browse community plugins": "浏览社区插件",
+	"Find and install plugins made by the community.": "查找并安装社区制作的插件。",
+	"Refresh plugins": "刷新插件",
+	"Open plugins folder": "打开插件文件夹",
+	"Could not open the plugins folder.": "无法打开插件文件夹。",
+	"Build a plugin": "构建插件",
+	"Authoring skill": "编写技能",
+	"Download authoring skill": "下载编写技能",
+	"Download the authoring skill for your coding agent.": "为你的编程代理下载编写技能。",
+	"Plugin bugs": "插件缺陷",
+	"Report security issue": "报告安全问题",
+	"README licenses": "README 许可",
+	"README source": "README 来源",
+	"No README snapshot available. See the plugin source.": "没有 README 快照，请查看插件源码。",
+	"No plugins match.": "没有匹配的插件。",
+	"Retry README": "重试 README",
+	"Back to catalog": "返回目录",
+
+	// ── Settings: general / updates ─────────────────────────────────────────
+	"Automatic updates": "自动更新",
+	"Release notes": "发布说明",
+	"Restart": "重启",
+	"Reload configuration": "重新加载配置",
+	"Enable background use": "允许后台使用",
+	"Allow background use": "允许后台使用",
+	"Allow reuse of the effective existing key for this URL": "允许对该地址复用当前有效密钥",
+	"Keyless": "无需密钥",
+	"In use:": "使用中：",
+	"Seeded from": "来源：",
+	"Add accounts": "添加账户",
+	"Add another account or workspace": "添加另一个账户或工作区",
+	"Manage usage": "管理用量",
+
+	// ── Status / errors ─────────────────────────────────────────────────────
+	"Not found": "未找到",
+	"Version could not be checked": "无法检查版本",
+	"Error": "错误",
+	"Warning": "警告",
+	"Success": "成功",
+	"Listing problem": "列出失败",
+	"Plugin settings could not be loaded.": "无法加载插件设置。",
+	"Settings could not be loaded — refresh to retry.": "无法加载设置，请刷新重试。",
+	"No settings available.": "没有可用设置。",
+	"No providers match.": "没有匹配的服务商。",
+	"Retry saving Restricted mode": "重试保存受限模式",
+
+	// ── Session stats and question chrome (labels only) ────────────────────
+	"Session stats": "会话统计",
+	"Cache hit rate": "缓存命中率",
+	"Total cost": "总费用",
+	"Usage": "用量",
+	"Context (last call)": "上下文（上次调用）",
+	"Turns": "轮次",
+	"Unpriced turns": "未计价轮次",
+	"Uncovered": "未覆盖",
 	"Source": "资料来源",
+	"Sources": "资料来源",
 	"Status": "状态",
 	"Steps": "步骤",
 	"Targets": "目标",
-	"Uncovered": "未覆盖",
-	"Unpriced turns": "未计价轮次",
-	"Custom endpoint": "自定义端点",
-	"Transcription server": "转录服务",
-	"Subscriptions": "订阅",
-	"WorkBuddy CLI": "WorkBuddy CLI",
-	"Stopped": "已停止",
-
-	// Question / problem chrome (labels only, never the content)
+	"Voice": "语音",
 	"Problem": "题目",
 	"Question unavailable": "问题暂不可用",
 	"Problem unavailable": "题目暂不可用",
@@ -69,18 +221,82 @@ export const ZH_MAP: Readonly<Record<string, string>> = {
 	"The plan": "计划",
 	"Task details": "任务详情",
 	"You": "你",
+	"Stopped": "已停止",
+	"Dictate": "语音输入",
+	"Export JSON": "导出 JSON",
+	"Import JSON": "导入 JSON",
+	"Create a": "创建",
+	"Start a session to begin learning.": "开始一个会话以进入学习。",
 
-	// Model and account chrome
-	"Not found": "未找到",
-	"Version could not be checked": "无法检查版本",
-	"Session stats": "会话统计",
-	"Cache hit rate": "缓存命中率",
-	"Total cost": "总费用",
-	"Usage": "用量",
-	"Context (last call)": "上下文（上次调用）",
-	"Turns": "轮次",
+	// ── New session / agent slots ────────────────────────────────────────────
+	"New session": "新会话",
+	"Strong": "强模型",
+	"Cheap": "经济模型",
+	"Vision": "视觉模型",
+	"Strong model": "强模型",
+	"Cheap model": "经济模型",
+	"Strong thinking": "强模型思考",
+	"Cheap thinking": "经济模型思考",
+	"The main model for your sessions": "会话使用的主模型",
+	"The assistants that research, build demos, and grade your work": "负责调研、制作演示与评分的助手",
+	"The assistants that draw and read PDFs": "负责绘图与读取 PDF 的助手",
+	"The teacher will open by probing what you already know.": "导师会先探测你已有的知识。",
+	"What do you want to learn?": "你想学什么？",
+	"Show advanced settings": "显示高级设置",
+	"Check Pi for new models": "检查 Pi 是否有新模型",
+	"System prompt": "系统提示词",
+	"Teacher": "导师",
+	"Prober": "探测代理",
+	"Side conversations": "旁支对话",
+	"Shared": "共享",
+	"Automatic": "自动",
+	"Accuracy": "准确性",
+	"Confidence": "置信度",
+	"Base": "基础",
+	"Demos": "演示",
+	"Doctrine": "教学原则",
+	"Formatting": "格式",
+	"Free recall": "自由回忆",
+	"Images": "图片",
+	"Jobs": "任务",
+	"Learner files": "学习者文件",
+	"Mental model": "心智模型",
+	"Method": "方法",
+	"Multiple choice": "选择题",
+	"Planning": "规划",
+	"Predictions": "预测",
+	"Probe doctrine": "探测原则",
+	"Question principles": "提问原则",
+	"Question tools": "提问工具",
+	"Tool: demo": "工具：演示",
+	"Tool: pdf": "工具：PDF",
+	"Tool: research": "工具：调研",
+	"Tool: visual": "工具：视觉",
+
+	// Brand-name exceptions: intentionally identical (or near) in both.
+	"WorkBuddy CLI": "WorkBuddy CLI",
+	"ChatGPT": "ChatGPT",
+	"ChatGPT account": "ChatGPT 账户",
+	"Saved ChatGPT account": "已保存的 ChatGPT 账户",
+	"Manage ChatGPT account": "管理 ChatGPT 账户",
+	"Claude Code": "Claude Code",
 };
 
+/**
+ * Templated framework hints. One rule instead of 20 near-identical rows;
+ * the inner label is still looked up in the curated map, so an untranslated
+ * label yields no translation (never a half-English surprise).
+ */
+const OVERRIDE_PREFIX = "Use your override for ";
+
 export function translateUiText(text: string): string | null {
-	return ZH_MAP[text.trim()] ?? null;
+	const trimmed = text.trim();
+	const direct = ZH_MAP[trimmed];
+	if (direct !== undefined) return direct;
+	if (trimmed.startsWith(OVERRIDE_PREFIX)) {
+		const label = trimmed.slice(OVERRIDE_PREFIX.length);
+		const zh = ZH_MAP[label];
+		if (zh !== undefined) return `使用你对「${zh}」的覆盖设置`;
+	}
+	return null;
 }
