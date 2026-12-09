@@ -17,6 +17,9 @@ export interface WorkBuddyCliStatus {
 // or older installations report version-unchecked / update-required and fail closed.
 export const WORKBUDDY_CLI_MINIMUM_VERSION = "2.176.0";
 
+/** Shown when no D4 discovery level finds a CLI: the fix is a PATH/config change by the user. */
+export const WORKBUDDY_CLI_PATH_HINT = "Add the folder containing codebuddy or cbc to PATH, or set WORKBUDDY_CLI_PATH to the CLI script (keep node.exe beside it on Windows). Then use Check again.";
+
 // Security contract (see docs/workbuddy-cli.md and the project's MCP-Admission doc):
 // - Unique identity is host-defined; claudecode/toolUseId has no verified CodeBuddy
 //   equivalent (absent in 2.176.0 dist). Missing/blank/duplicate identity -> reject.

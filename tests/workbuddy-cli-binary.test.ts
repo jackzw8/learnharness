@@ -17,7 +17,6 @@ function resolveWith(opts: {
 	platform?: NodeJS.Platform;
 	homeDir?: string;
 	cwd?: string;
-	listDirs?: (dir: string) => string[];
 }) {
 	const exec = new Set(opts.executables ?? []);
 	const files = new Set(opts.files ?? []);
@@ -28,7 +27,6 @@ function resolveWith(opts: {
 		cwd: opts.cwd,
 		isExecutable: (p) => exec.has(p),
 		isFile: (p) => files.has(p) || exec.has(p),
-		...(opts.listDirs ? { listDirs: opts.listDirs } : {}),
 	});
 }
 
@@ -122,37 +120,21 @@ const VERSIONS_ROOT = `${TOOLCHAIN_HOME}\\.workbuddy\\binaries\\node\\versions`;
 const toolchainScript = (v: string) => `${VERSIONS_ROOT}\\${v}\\node_modules\\@tencent-ai\\codebuddy-code\\bin\\codebuddy`;
 const toolchainNode = (v: string) => `${VERSIONS_ROOT}\\${v}\\node.exe`;
 
-test("discovers the WorkBuddy-managed full CLI without any PATH or env config", () => {
-	// Packaged app launched by double-click: no launcher bat, no WORKBUDDY_* env.
+test("managed toolchain directories are never scanned (no implicit discovery)", () => {
+	// Fork-local D4 level 4 was removed: a CLI under ~/.workbuddy must not be
+	// found implicitly. The user has to put it on PATH or set WORKBUDDY_CLI_PATH.
 	const v = "22.22.2-6";
-	const binary = resolveWith({
+	assert.equal(resolveWith({
 		files: [toolchainScript(v)],
-		executables: [toolchainNode(v)],
+		executables: [toolchainNode(v), toolchainScript(v)], // Windows X_OK lies
 		platform: "win32",
 		homeDir: TOOLCHAIN_HOME,
-		listDirs: (dir) => dir === VERSIONS_ROOT ? [v] : [],
-	});
-	assert.equal(binary?.command, toolchainNode(v));
-	assert.deepEqual(binary?.prefixArgs, [toolchainScript(v)]);
-	assert.match(binary?.label ?? "", /workbuddy-toolchain\//);
+	}), null);
 });
 
-test("toolchain discovery picks the newest installed version", () => {
-	const older = "20.0.0", newer = "22.22.2-6";
-	const binary = resolveWith({
-		files: [toolchainScript(older), toolchainScript(newer)],
-		executables: [toolchainNode(older), toolchainNode(newer)],
-		platform: "win32",
-		homeDir: TOOLCHAIN_HOME,
-		listDirs: (dir) => dir === VERSIONS_ROOT ? [older, newer] : [],
-	});
-	assert.equal(binary?.command, toolchainNode(newer));
-	assert.deepEqual(binary?.prefixArgs, [toolchainScript(newer)]);
-});
-
-test("PATH node-script CLI wins over the WorkBuddy toolchain (isolated node install)", () => {
-	// A copied standalone node at the front of PATH must beat the legacy
-	// ~/.workbuddy toolchain: same-directory node.exe + CLI script, no .exe shim.
+test("PATH node-script CLI wins over any managed toolchain layout", () => {
+	// A copied standalone node at the front of PATH must win: same-directory
+	// node.exe + CLI script, no .exe shim. Toolchain dirs are never scanned.
 	const dir = "D:\\AIwork\\adev-tools\\node";
 	const script = `${dir}\\node_modules\\@tencent-ai\\codebuddy-code\\bin\\codebuddy`;
 	const node = `${dir}\\node.exe`;
@@ -165,7 +147,6 @@ test("PATH node-script CLI wins over the WorkBuddy toolchain (isolated node inst
 		env: { PATH: `${dir};${legacy}` },
 		platform: "win32",
 		homeDir: TOOLCHAIN_HOME,
-		listDirs: (d) => d === VERSIONS_ROOT ? ["22.22.2-6"] : [],
 	});
 	assert.equal(binary?.command, node);
 	assert.deepEqual(binary?.prefixArgs, [script]);
@@ -184,14 +165,12 @@ test("PATH node-script CLI is ignored without a sibling node runtime", () => {
 	}), null);
 });
 
-test("toolchain discovery still requires a node runtime (no direct spawn of the script)", () => {
+test("managed toolchain script is never spawned directly", () => {
 	const v = "22.22.2-6";
-	const binary = resolveWith({
+	assert.equal(resolveWith({
 		files: [toolchainScript(v)],
 		executables: [toolchainScript(v)], // Windows X_OK lies; no node.exe present
 		platform: "win32",
 		homeDir: TOOLCHAIN_HOME,
-		listDirs: () => [v],
-	});
-	assert.equal(binary, null);
+	}), null);
 });

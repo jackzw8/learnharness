@@ -75,6 +75,22 @@ test("off by default; enabling persists before probing and reveals the version/a
 	assert.equal(calls.filter((call) => call === "GET /api/workbuddy-cli").length, 1);
 });
 
+test("not-found state shows an actionable PATH hint", async () => {
+	fixture(async () => Response.json(status("not-found")));
+	await mount();
+	assert.equal(label(), "Not found");
+	const hint = document.querySelector<HTMLElement>('[data-testid="workbuddy-cli-path-hint"]');
+	assert(hint, "PATH hint must be visible when no discovery level found a CLI");
+	assert.match(hint!.textContent ?? "", /PATH/);
+	assert.match(hint!.textContent ?? "", /WORKBUDDY_CLI_PATH/);
+});
+
+test("healthy state hides the PATH hint", async () => {
+	fixture(async () => Response.json(status("meets-minimum", "2.185.0")));
+	await mount();
+	assert(!document.querySelector('[data-testid="workbuddy-cli-path-hint"]'));
+});
+
 test("recheck matches Connect styling", async () => {
 	fixture(async () => Response.json(status("not-found"))); await mount();
 	const row = (action: string) => parseHTML(renderToStaticMarkup(<ConnectionRow label="Fixture" action={action} disabled={false} onAction={() => {}} />)).document.querySelector("button")!;

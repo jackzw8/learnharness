@@ -27,6 +27,7 @@ import type { LhMessage } from "../../core/native-messages.ts";
 import { WorkBuddyLaunchError, createWorkBuddyLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
 import { WorkBuddyCliError } from "./constants.ts";
+import { WORKBUDDY_CLI_PATH_HINT } from "../../core/contracts/workbuddy-cli.ts";
 import { WorkBuddyContextWindowProbe } from "./context-window.ts";
 import { addWorkBuddyLiveProcess, getWorkBuddyLiveProcess, removeWorkBuddyLiveProcess, type WorkBuddyLiveProcess } from "./live-processes.ts";
 import { configurationForWorkBuddyReuse, conversationForWorkBuddyReuse } from "./reuse-context.ts";
@@ -902,7 +903,7 @@ async function startProcess(
 		throw error;
 	}
 	if (!child) {
-		turn.fail(WorkBuddyCliError.CliNotFound, "error");
+		turn.fail(`${WorkBuddyCliError.CliNotFound} — ${WORKBUDDY_CLI_PATH_HINT}`, "error");
 		await removeTurnResources(bridge, files);
 		return;
 	}

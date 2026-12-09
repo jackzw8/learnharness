@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { WORKBUDDY_CLI_MINIMUM_VERSION, type UserSettings, type WorkBuddyCliStatus } from "@/src/core";
+import { WORKBUDDY_CLI_MINIMUM_VERSION, WORKBUDDY_CLI_PATH_HINT, type UserSettings, type WorkBuddyCliStatus } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "./controls";
@@ -109,6 +109,7 @@ export function WorkBuddyCliInstallationStatus() {
 				<span role="status" className="text-xs text-muted-foreground">{busy ? "Checking…" : workbuddyCliStatusLabel(status)}</span>
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh()} data-testid="workbuddy-cli-check-again">Check again</Button>
 			</div>
+			{status?.state === "not-found" && <p role="alert" data-testid="workbuddy-cli-path-hint" className="text-xs leading-relaxed text-error">{WORKBUDDY_CLI_PATH_HINT}</p>}
 			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and sign in to CodeBuddy CLI in your terminal, then select a WorkBuddy CLI model here.</strong> LearnHarness starts the local CLI when needed—no background process required.</p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Checks installation/version only—not authentication, model access, or quota. WorkBuddy CLI controls billing and is shown as unpriced in LearnHarness. Requires v{WORKBUDDY_CLI_MINIMUM_VERSION}+. Only a CLI discovered on this machine is used.</p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Verify AI claims independently—they may be inaccurate, incomplete, misleading, or outdated.</p>

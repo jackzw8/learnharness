@@ -7,7 +7,7 @@ LearnHarness 可以把本机已安装的 **WorkBuddy / CodeBuddy CLI** 当作 Ex
 ## Set up
 
 1. 在**运行 LearnHarness server 的机器与 OS 用户**下自行安装并登录官方 CodeBuddy CLI。LearnHarness 不安装、不登录、不换号、不查询配额。
-2. 让 CLI 可被发现。发现顺序（D4）：`PATH` 中的 `codebuddy` / `cbc` → 桌面 App 内置 CLI → 用户显式配置路径。**Windows 注意**：本机实测 CLI 是 node 脚本而非独立 `.exe`，位于 `D:/Jackzw/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy`，由 WorkBuddy 自带 node 执行；发现规则必须能处理「桌面内置路径 + 指定 node 运行时」，不能只查 `PATH` 或要求 `.exe`。桌面启动环境与终端环境可能不同，按 server 的 OS 用户解析。
+2. 让 CLI 可被发现。发现顺序（D4）：`PATH` 中的 `codebuddy` / `cbc` → PATH 目录里的 node 脚本 CLI（同级 `node.exe`）→ 桌面 App 内置 CLI → 用户显式配置路径；任一级都没命中时提示设置 PATH，不再隐式扫描 WorkBuddy 管理的 node 版本目录。**Windows 注意**：本机实测 CLI 是 node 脚本而非独立 `.exe`，位于 `D:/Jackzw/WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy`，由 WorkBuddy 自带 node 执行；发现规则必须能处理「桌面内置路径 + 指定 node 运行时」，不能只查 `PATH` 或要求 `.exe`。桌面启动环境与终端环境可能不同，按 server 的 OS 用户解析。
 3. 开启 **Settings → Providers → External CLI → WorkBuddy CLI**（默认关），用 **Check again** 刷新安装/版本状态。
 4. 选择模型。MVP 按 D2 用固定白名单起步，动态目录探测留作后续阶段。
 
@@ -272,7 +272,7 @@ workbuddy.ai/triggerSource, traceparent, baggage
 
 1. **P5b 坐实，P20 部分证伪**（见 §P1~P20 与 §推翻调研假设）：`--tools ""` 不影响 MCP 工具可见性（真 CLI 零额度 A/B）；但 `system/init.tools` 不反映内置工具禁用（带/不带都 47 个），不能用作机器校验。
 2. **Windows 显式 CLI 路径的 node 脚本必须走 node runtime**：Windows `fs.accessSync(X_OK)` 对任意文件返回 true，D4 显式路径分支把完整版 CLI 的 node 脚本直接 spawn 会 `ENOENT`。改为仅 `.exe`/`.com` 直接执行，其余落到 node 运行时。实测 `--version` = 2.185.0。
-3. **D4 第 4 级发现（WorkBuddy node 工具链）与第 1b 级（PATH node 脚本 CLI）**：扫描 `~/.workbuddy/binaries/node/versions/*/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy` + 同版本 `node.exe`；PATH 目录里同样结构优先于工具链。老周另把 node 复制到 `D:/AIwork/adev-tools/node` 并置顶用户 PATH，D4 第 1b 级命中它，与 WorkBuddy 自带 node 解耦。登录态按约定共享 `~/.codebuddy`（注意 AI 会话注入的 `WORKBUDDY_CONFIG_DIR` 会让 CLI 读错配置根；桌面双击无此变量）。
+3. **D4 发现顺序（2026-12-09 起）**：`PATH` 原生 exe（`codebuddy`/`cbc`）→ PATH 目录下的 node 脚本 CLI（同级 `node.exe`）→ 桌面 App 内置 CLI → `WORKBUDDY_CLI_PATH`。原先的**第 4 级（扫描 `~/.workbuddy/binaries/node/versions/*`）已移除**：不再隐式发现，任一级都没命中时，设置页与对话错误都提示把 `codebuddy`/`cbc` 放到 PATH 或设置 `WORKBUDDY_CLI_PATH`。老周把 node 复制到 `D:/AIwork/adev-tools/node` 并置顶用户 PATH，第 1b 级命中它，与 WorkBuddy 自带 node 解耦（桌面双击继承同一用户 PATH，也命中 1b）。登录态按约定共享 `~/.codebuddy`（注意 AI 会话注入的 `WORKBUDDY_CONFIG_DIR` 会让 CLI 读错配置根；桌面双击无此变量）。
 4. **打包版首启默认配置**：`electron/workbuddy-defaults.cjs` 在打包版首次启动时写一次 `settings.json`（opt-in 开 + 三槽位 `deep-model`/`balanced-model`/`balanced-model`），不动 BYOK factory 契约、dev 模式或已有记录。
 5. **模型白名单收窄**：老周指定 8 个 id（`fast-model`/`balanced-model`/`deep-model`/`hy4std`/`hy4flash`/`deepseek-v4.1-flash`/`glm-5.3`/`glm-5.3-flash`），CLI 实际支持 19 个，picker 只暴露这 8 个。见 `src/agent/workbuddy-cli/provider.ts`。
 6. **打包载荷两处修复**：update feed 指向自己的 fork `jackzw8/learnharness`（不再被官方 0.7.0 覆盖）；`build-server.mjs` 把 traced shikijs 闭包镜像到 standalone 根并做 resolve 断言（否则 SSR 代码高亮 `ERR_MODULE_NOT_FOUND`）。
