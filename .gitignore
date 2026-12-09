@@ -33,6 +33,9 @@ xai-credentials.json*
 # local browser-verification artifacts (playwright-cli snapshots)
 .playwright-cli/
 *-check.yaml
+*-check2.yaml
 settings-zh.yaml
 appearance-zh.yaml
 after-toggle.yaml
+zh-*.yaml
+final-*.yaml
