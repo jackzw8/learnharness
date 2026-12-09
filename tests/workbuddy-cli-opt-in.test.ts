@@ -23,14 +23,14 @@ const { readSettings, writeSettings } = await import("../src/store/settings.ts")
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { createJobRunner } = await import("../src/agent/subagents/runner.ts");
-const { WORKBUDDY_CLI_MODELS } = await import("../src/agent/workbuddy-cli/provider.ts");
+const { WORKBUDDY_CLI_FALLBACK_MODELS } = await import("../src/agent/workbuddy-cli/provider.ts");
 const { WORKBUDDY_CLI_PROVIDER } = await import("../src/agent/workbuddy-cli/constants.ts");
 const { piModels } = await import("../src/agent/models.ts");
 
 test("the registered provider is reachable through the shared engine catalog", () => {
 	const models = piModels();
 	assert.ok(models.getProvider(WORKBUDDY_CLI_PROVIDER));
-	assert.equal(models.getModels(WORKBUDDY_CLI_PROVIDER).length, WORKBUDDY_CLI_MODELS.length);
+	assert.equal(models.getModels(WORKBUDDY_CLI_PROVIDER).length, WORKBUDDY_CLI_FALLBACK_MODELS.length);
 });
 
 function setup(t: TestContext) {
@@ -72,7 +72,7 @@ test("default off even with an installed binary; section writes toggle availabil
 	assert(!modelCatalog().models.some((m) => m.provider === WORKBUDDY_CLI_PROVIDER));
 	assert.equal((await save({ enabled: true })).status, 200);
 	assert.equal(workbuddyCliEnabled(), true); assert.equal(workbuddyCliAvailable(), true);
-	assert.equal(modelCatalog().models.filter((m) => m.provider === WORKBUDDY_CLI_PROVIDER).length, WORKBUDDY_CLI_MODELS.length);
+	assert.equal(modelCatalog().models.filter((m) => m.provider === WORKBUDDY_CLI_PROVIDER).length, WORKBUDDY_CLI_FALLBACK_MODELS.length);
 	assert.equal((await save({ enabled: false })).status, 200);
 	assert.equal(workbuddyCliAvailable(), false);
 	assert(!modelCatalog().models.some((m) => m.provider === WORKBUDDY_CLI_PROVIDER));
@@ -98,7 +98,7 @@ test("a saved CLI background job is refused before model execution while opt-in 
 	const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "workbuddy-off-job" });
 	let calls = 0;
 	const runner = createJobRunner({ chatStore, jobStore, deliver: async () => {},
-		engineFor: () => ({ model: WORKBUDDY_CLI_MODELS[0]!, streamFn: () => { calls++; assert.fail("must not run a disabled CLI model"); } }),
+		engineFor: () => ({ model: WORKBUDDY_CLI_FALLBACK_MODELS[0]!, streamFn: () => { calls++; assert.fail("must not run a disabled CLI model"); } }),
 		providerKeyMissing: (provider, tier) => providerKeyPresent(provider) ? null : providerKeyMissing(provider, [tier]),
 	});
 	await runner.runJob(job.id, { question: "Synthetic fixture only" });

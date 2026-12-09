@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { WORKBUDDY_CLI_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
+import { WORKBUDDY_CLI_FALLBACK_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
 import { contextWindowFromLine, contextWindowFromValue, WorkBuddyContextWindowProbe } from "../src/agent/workbuddy-cli/context-window.ts";
 import { asAgentMessages, cliContextWindowOf, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 import { toModelDto } from "../src/server/model-catalog.ts";
@@ -49,7 +49,7 @@ test("probe is passive and never turns missing metadata into a prompt or a guess
 });
 
 test("catalog reports unknown limits for WorkBuddy CLI aliases", () => {
-	const models = WORKBUDDY_CLI_MODELS.map(toModelDto);
+	const models = WORKBUDDY_CLI_FALLBACK_MODELS.map(toModelDto);
 	assert(models.every((model) => model.contextWindow === null && model.maxTokens === null));
 	assert(models.every((model) => model.cost === null), "CLI billing is not a dollar price");
 	assert.equal(catalogLimits({ models }).size, 0);

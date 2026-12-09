@@ -5,11 +5,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { WORKBUDDY_CLI_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
+import { WORKBUDDY_CLI_FALLBACK_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
 import { parseCliLine } from "../src/agent/workbuddy-cli/cli-events.ts";
 
 test("models are unpriced: every cost field is zero", () => {
-	for (const model of WORKBUDDY_CLI_MODELS) {
+	for (const model of WORKBUDDY_CLI_FALLBACK_MODELS) {
 		assert.equal(model.cost.input, 0);
 		assert.equal(model.cost.output, 0);
 		assert.equal(model.cost.cacheRead, 0);

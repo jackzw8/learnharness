@@ -7,7 +7,7 @@ import { parseHTML } from "linkedom";
 import { StatsBar as StatsBarBase } from "../components/stats-bar.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 function StatsBar(props: React.ComponentProps<typeof StatsBarBase>) { return <InteractionLayersProvider><StatsBarBase {...props} /></InteractionLayersProvider>; }
-import { WORKBUDDY_CLI_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
+import { WORKBUDDY_CLI_FALLBACK_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
 import { toModelDto } from "../src/server/model-catalog.ts";
 import type { ModelCatalogResponse, TurnUsage } from "../src/core/index.ts";
 
@@ -19,7 +19,7 @@ let root: Root | undefined, host: HTMLDivElement | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); root = undefined; globalThis.fetch = originalFetch; });
 
 test("WorkBuddy CLI context is numeric only when reported; unknown stays usage-only and unpriced", async () => {
-	const catalog: ModelCatalogResponse = { models: WORKBUDDY_CLI_MODELS.map(toModelDto), providers: [],
+	const catalog: ModelCatalogResponse = { models: WORKBUDDY_CLI_FALLBACK_MODELS.map(toModelDto), providers: [],
 		slots: { strong: null, cheap: null, vision: null }, defaults: null,
 		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null } };
 	globalThis.fetch = (async (url) => {

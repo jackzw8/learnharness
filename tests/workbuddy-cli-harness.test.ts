@@ -21,7 +21,7 @@ process.env.LH_DATA_DIR = testData;
 after(() => rmSync(testData, { recursive: true, force: true }));
 const { PATHS, SETTINGS_FILE } = await import("../config.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
-const { WORKBUDDY_CLI_MODELS } = await import("../src/agent/workbuddy-cli/provider.ts");
+const { WORKBUDDY_CLI_FALLBACK_MODELS } = await import("../src/agent/workbuddy-cli/provider.ts");
 const { createWorkBuddyStreamFunction } = await import("../src/agent/workbuddy-cli/stream.ts");
 const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
@@ -73,7 +73,7 @@ function createWorkBuddyChat(t: TestContext): string {
 }
 
 function createAgentFactory(fakeRun: FakeRun): Parameters<typeof handleChatRequest>[1] {
-	const model = WORKBUDDY_CLI_MODELS[0]!;
+	const model = WORKBUDDY_CLI_FALLBACK_MODELS[0]!;
 	const engine: PiEngine = { model, streamFn: createWorkBuddyStreamFunction(fakeRun.run) };
 	return (options) => createTeacherAgent(undefined, { engine, chatId: options.chatId, messages: options.messages });
 }

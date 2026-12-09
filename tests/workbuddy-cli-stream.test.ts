@@ -27,10 +27,10 @@ import {
 	toWorkBuddyEnv,
 	withMcpToolNaming,
 } from "../src/agent/workbuddy-cli/stream.ts";
-import { WORKBUDDY_CLI_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
+import { WORKBUDDY_CLI_FALLBACK_MODELS } from "../src/agent/workbuddy-cli/provider.ts";
 
 const FAKE_CLI = fileURLToPath(new URL("./fixtures/workbuddy-cli/fake-workbuddy.mjs", import.meta.url));
-const MODEL = WORKBUDDY_CLI_MODELS[0]!;
+const MODEL = WORKBUDDY_CLI_FALLBACK_MODELS[0]!;
 
 type RunCall = { args: string[]; env: NodeJS.ProcessEnv };
 

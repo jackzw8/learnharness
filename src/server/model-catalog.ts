@@ -31,6 +31,9 @@ export async function refreshConnectionCatalog(provider?: string, { notifyCatalo
 		// The subscription bridge still trusts only the bundled OpenAI catalog.
 		!provider || provider === "chatgpt" ? refreshChatGPTModels(getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses"), notifyCatalogReaders) : Promise.resolve(),
 		!provider || nativeSubscriptionId(provider) ? refreshSubscriptionModels() : Promise.resolve(),
+		// WorkBuddy CLI advertises its model ids through --help. One process-
+		// memoized read feeds the picker and every engine lookup; no auth needed.
+		!provider || provider === WORKBUDDY_CLI_PROVIDER ? refreshWorkBuddyCliModels() : Promise.resolve(),
 	]);
 }
 function connectionModel(provider: string, id: string): Model<Api> | undefined {
@@ -56,6 +59,7 @@ import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolut
 import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { workbuddyCliAvailable } from "./workbuddy-cli-config.ts";
+import { refreshWorkBuddyCliModels } from "./workbuddy-cli-models.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { WORKBUDDY_CLI_PROVIDER } from "../agent/workbuddy-cli/constants.ts";
 import { isExternalCliProvider } from "../core/contracts/cli.ts";

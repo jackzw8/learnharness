@@ -18,28 +18,57 @@ const SHARED_MODEL_FIELDS = {
 } satisfies Omit<Model<Api>, "id" | "name">;
 
 /**
- * D2: fixed alias allowlist first, dynamic discovery later. IDs are taken from
- * the CLI's --help model list (owner-selected subset, 2026-11-25); they are CLI
- * model IDs, not pinned underlying versions. Full CLI v2.185.0 offers 19 ids;
- * this is the deliberately narrowed set exposed in LearnHarness' picker.
+ * Used only before the installed CLI has been probed. The original owner-
+ * selected alias set (2026-11-25): tier aliases are internal routing tiers,
+ * and hy4std/hy4flash were never confirmed by the CLI. A successful probe
+ * REPLACES this list wholesale — no overlay — so stale ids never reach the
+ * picker; a failed probe leaves it in place so the picker is not empty.
  */
-export const WORKBUDDY_CLI_MODELS: readonly Model<Api>[] = [
-	{ ...SHARED_MODEL_FIELDS, id: "fast-model", name: "WorkBuddy Fast" },
-	{ ...SHARED_MODEL_FIELDS, id: "balanced-model", name: "WorkBuddy Balanced" },
-	{ ...SHARED_MODEL_FIELDS, id: "deep-model", name: "WorkBuddy Deep" },
-	{ ...SHARED_MODEL_FIELDS, id: "hy4std", name: "WorkBuddy HY4" },
-	{ ...SHARED_MODEL_FIELDS, id: "hy4flash", name: "WorkBuddy HY4 Flash" },
-	{ ...SHARED_MODEL_FIELDS, id: "deepseek-v4.1-flash", name: "WorkBuddy DeepSeek V4.1 Flash" },
-	{ ...SHARED_MODEL_FIELDS, id: "glm-5.3", name: "WorkBuddy GLM 5.3" },
-	{ ...SHARED_MODEL_FIELDS, id: "glm-5.3-flash", name: "WorkBuddy GLM 5.3 Flash" },
+export const WORKBUDDY_CLI_FALLBACK_IDS: readonly string[] = [
+	"fast-model", "balanced-model", "deep-model",
+	"hy4std", "hy4flash", "deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash",
 ];
 
+export function workbuddyCliModelFromId(id: string): Model<Api> {
+	return { ...SHARED_MODEL_FIELDS, id, name: id };
+}
+
+/** Stable fixture list for offline tests; production uses workbuddyCliModels(). */
+export const WORKBUDDY_CLI_FALLBACK_MODELS: readonly Model<Api>[] = WORKBUDDY_CLI_FALLBACK_IDS.map(workbuddyCliModelFromId);
+
+export function fallbackWorkBuddyCliModels(): Model<Api>[] {
+	return WORKBUDDY_CLI_FALLBACK_IDS.map(workbuddyCliModelFromId);
+}
+
+/**
+ * Process-wide probed snapshot. The server's catalog refresh installs it;
+ * every picker / engine lookup reads the same list without re-probing.
+ * Keyed on globalThis because Next can instantiate route modules more than
+ * once, and all of them must see one catalog.
+ */
+const MODELS_KEY = Symbol.for("lh.workbuddy-cli-models");
+const modelsGlobal = globalThis as typeof globalThis & { [MODELS_KEY]?: readonly Model<Api>[] };
+
+export function setWorkBuddyCliModels(ids: readonly string[]): void {
+	if (!ids.length) return;
+	modelsGlobal[MODELS_KEY] = ids.map(workbuddyCliModelFromId);
+}
+
+export function workbuddyCliModels(): readonly Model<Api>[] {
+	return modelsGlobal[MODELS_KEY] ?? fallbackWorkBuddyCliModels();
+}
+
 export function createWorkBuddyCliProvider(streamSimple: StreamFunction<Api, SimpleStreamOptions>): Provider {
-	return createProvider({
+	const provider = createProvider({
 		id: WORKBUDDY_CLI_PROVIDER,
 		name: "WorkBuddy CLI",
 		auth: { apiKey: { name: "WorkBuddy CLI", resolve: async () => ({ auth: {}, source: "WorkBuddy CLI" }) } },
-		models: WORKBUDDY_CLI_MODELS,
+		models: fallbackWorkBuddyCliModels(),
 		api: { stream: streamSimple, streamSimple },
 	});
+	return {
+		...provider,
+		getModels: () => workbuddyCliModels(),
+		getAllModels: () => workbuddyCliModels(),
+	};
 }
