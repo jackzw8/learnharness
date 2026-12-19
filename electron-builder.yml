@@ -172,7 +172,15 @@ win:
   signExecutable: false
   verifyUpdateCodeSignature: false
 nsis:
-  oneClick: true
+  # Assisted installer (owner ruling 2026-12-19): show the wizard so the
+  # user can pick the install directory. oneClick must be false for
+  # allowToChangeInstallationDirectory to be legal (app-builder-lib rejects
+  # that combo otherwise). perMachine stays false — per-user install, no
+  # elevation; the default location is %LOCALAPPDATA%\Programs\LearnHarness.
+  # Data (sessions/settings/keys) lives in %APPDATA%\LearnHarness and is NOT
+  # tied to this directory, so changing it never moves or loses data.
+  oneClick: false
+  allowToChangeInstallationDirectory: true
   perMachine: false
 linux:
   icon: build/icon.png
