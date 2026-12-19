@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 
-import { externalCliEnv } from "../../core/auth-env.ts";
+import { cliEnv } from "./env.ts";
 import { type CliBinary } from "./binary.ts";
 
 /**
@@ -40,7 +40,7 @@ export function parseWorkBuddyModelIds(help: string): string[] {
 /** Read-only --help probe. No auth, no inference; never spawns a shell. */
 export const readWorkBuddyModelIds: ReadWorkBuddyModels = (binary) => new Promise((resolve, reject) => {
 	execFile(binary.command, [...binary.prefixArgs, "--help"], {
-		cwd: tmpdir(), env: externalCliEnv(), windowsHide: true,
+		cwd: tmpdir(), env: cliEnv(), windowsHide: true,
 		timeout: HELP_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: MAX_HELP_BYTES,
 	}, (error, stdout) => error ? reject(error) : resolve(parseWorkBuddyModelIds(stdout)));
 });

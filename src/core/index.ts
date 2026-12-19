@@ -68,7 +68,7 @@ export type { NativeSubscriptionProviderId, NativeSubscriptionLogicalId, NativeS
 export * from "./cost-summary.ts";
 export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_MODEL_ALIASES, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
 export { EXTERNAL_CLI_PROVIDERS, isExternalCliModel, isExternalCliProvider } from "./contracts/cli.ts";
-export { WORKBUDDY_CLI_PROVIDER, WORKBUDDY_CLI_API, WORKBUDDY_CLI_MINIMUM_VERSION, WORKBUDDY_CLI_PATH_HINT, type WorkBuddyCliStatus } from "./contracts/workbuddy-cli.ts";
+export { WORKBUDDY_CLI_PROVIDER, WORKBUDDY_CLI_API, WORKBUDDY_CLI_MINIMUM_VERSION, WORKBUDDY_CLI_PATH_HINT, WORKBUDDY_CLI_AUTH_STATES, type WorkBuddyCliStatus, type WorkBuddyCliAuthState, type WorkBuddyCliAuthAccount, type WorkBuddyCliAuthStatus } from "./contracts/workbuddy-cli.ts";
 export { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_MINIMUM_VERSION, isAntigravitySideContinuationUnavailable, type AntigravityStatus } from "./contracts/antigravity.ts";
 export { parseAntigravityVersion } from "./antigravity-version.ts";
 export * from "./fuzzy.ts";

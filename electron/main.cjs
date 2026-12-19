@@ -60,6 +60,9 @@ const PRODUCT_NAME = "LearnHarness";
 app.setName(PRODUCT_NAME);
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
+// Isolated CodeBuddy CLI config + credentials (never ~/.codebuddy, never the
+// machine-wide CodeBuddyExtension store). Passed to the server as LH_CLI_CONFIG_DIR.
+const CLI_CONFIG_DIR = () => path.join(app.getPath("userData"), "cli-config");
 
 // Resolve the saved palette before window creation; renderer reports keep
 // it current after live saves. This helper needs no compiled server bundle.
@@ -235,6 +238,7 @@ function startServer(port) {
 					PORT: String(port),
 					HOSTNAME: "127.0.0.1", // the server defaults to 0.0.0.0 — never
 					LH_DATA_DIR: DATA_DIR(),
+					LH_CLI_CONFIG_DIR: CLI_CONFIG_DIR(),
 					// The auth/keys store — the child reads AND writes this file itself
 					// (no env injection anymore: a spawn-time copy would shadow every
 					// settings-page key change until restart; env wins over file).

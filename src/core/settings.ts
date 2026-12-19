@@ -567,8 +567,9 @@ export interface UserSettings {
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
-	/** Explicit WorkBuddy CLI opt-in; absent/invalid is off. */
-	workbuddyCli?: { enabled?: boolean };
+	/** Explicit CodeBuddy CLI opt-in + the user-chosen native EXE path.
+	 *  `exePath` is a non-secret absolute path; absence = not configured. */
+	workbuddyCli?: { enabled?: boolean; exePath?: string };
 	/** Explicit app-wide opt-in for Antigravity ACP CLI; absent/invalid is off. */
 	antigravity?: { enabled?: boolean };
 	agent?: AgentSettings;
@@ -667,6 +668,17 @@ function sanitizeHexOrNull(value: unknown): string | null {
 
 const boolOrDrop = (value: unknown): boolean | undefined =>
 	typeof value === "boolean" ? value : undefined;
+
+/** Read-side shape check for the configured native CodeBuddy CLI EXE path.
+ *  Core stays browser-safe (no node:fs/path): only absolute-looking strings
+ *  survive; file existence and the .exe suffix are validated at PUT time. */
+export function sanitizeConfiguredExePath(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	if (!trimmed || trimmed.length > 4096) return undefined;
+	if (!/^(?:[A-Za-z]:[\\/]|\/)/.test(trimmed)) return undefined;
+	return trimmed;
+}
 
 function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
@@ -980,9 +992,15 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.workbuddyCli !== undefined) {
 		const raw = r.workbuddyCli;
-		out.workbuddyCli = raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
-			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+		const section: { enabled?: boolean; exePath?: string } = {};
+		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+			const rec = raw as Record<string, unknown>;
+			const enabled = boolOrDrop(rec.enabled);
+			if (enabled !== undefined) section.enabled = enabled;
+			const exePath = sanitizeConfiguredExePath(rec.exePath);
+			if (exePath) section.exePath = exePath;
+		}
+		out.workbuddyCli = section;
 	}
 	if (r.antigravity !== undefined) {
 		const raw = r.antigravity;

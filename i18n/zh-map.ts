@@ -393,6 +393,25 @@ export const ZH_MAP: Readonly<Record<string, string>> = {
 	"Tool: research": "工具：调研",
 	"Tool: visual": "工具：视觉",
 
+	// ── CodeBuddy CLI EXE configuration + login guidance (2026-12-19) ───────
+	"EXE path not configured": "未配置 EXE 路径",
+	"Not logged in": "未登录",
+	"Logged in": "已登录",
+	"Login status could not be read": "登录状态无法读取",
+	"Login status unknown": "登录状态未知",
+	"Login WorkBuddy CLI": "登录 CodeBuddy CLI",
+	"Save path": "保存路径",
+	"Cancel polling": "取消轮询",
+	"Refresh login status": "刷新登录状态",
+	"Checking…": "检查中…",
+	"Set the EXE path above before signing in.": "请先在上方设置 EXE 路径再登录。",
+	"The configured EXE could not be checked. Verify the path and try Check again.": "无法检查配置的 EXE，请确认路径后点“重新检查”。",
+	"Could not load CodeBuddy CLI settings.": "无法加载 CodeBuddy CLI 设置。",
+	"Could not save CodeBuddy CLI settings.": "无法保存 CodeBuddy CLI 设置。",
+	"Could not save the EXE path.": "无法保存 EXE 路径。",
+	"Download the native CodeBuddy CLI exe, unpack it, then set its absolute path above. LearnHarness never launches the CLI on app start.": "下载 CodeBuddy CLI 原生 exe 并解压，然后在上方填写绝对路径。LearnHarness 不会在应用启动时拉起 CLI。",
+	"Credentials stay in this app's userData, isolated from other installations. Checks here never start a CLI process. Requires v2.176.0+.": "凭据保存在本应用的用户数据目录，与其它安装隔离。此处检查不会启动 CLI 进程。需要 v2.176.0+。",
+
 	// Brand-name exceptions: intentionally identical (or near) in both.
 	"WorkBuddy CLI": "WorkBuddy CLI",
 	"ChatGPT": "ChatGPT",

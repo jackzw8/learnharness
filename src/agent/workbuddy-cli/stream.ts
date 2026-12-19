@@ -22,7 +22,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 
-import { externalCliEnv } from "../../core/auth-env.ts";
+import { cliEnv } from "./env.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { WorkBuddyLaunchError, createWorkBuddyLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
@@ -221,7 +221,7 @@ export function matchAdmissions(
 /** The CLI's native auth/routing stays available; only key-store injections are removed. */
 export function toWorkBuddyEnv(): NodeJS.ProcessEnv {
 	return {
-		...externalCliEnv(),
+		...cliEnv(),
 		CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS: "1",
 		// Fork-local (2026-11-25): keep MCP tools directly in the model's tools
 		// array. With defer loading on, the CLI hides them behind ToolSearch and

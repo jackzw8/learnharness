@@ -11,6 +11,7 @@
  * a different concern and are preserved by the sanitizer (core/settings.ts).
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { isHexColor, type ChatSettings } from "../core";
@@ -108,9 +109,41 @@ export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{
 	return { ok: true, settings: { enabled: raw.enabled } };
 }
 
-/** workbuddyCli: explicit app-wide opt-in. Empty section resets to off. */
-export function parseWorkBuddyCliSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
-	return parseClaudeCodeSettingsBody(body);
+/** The CodeBuddy CLI section: explicit opt-in plus the native EXE path the
+ *  user downloaded. Replace-whole like every section — a missing exePath
+ *  clears it. The path must be absolute, end in .exe (case-insensitive) and
+ *  exist as a file; it is never executed or probed for content. `isFile` is
+ *  injectable so the check is testable without touching the filesystem. */
+export function parseWorkBuddyCliSettingsBody(
+	body: unknown,
+	isFile: (target: string) => boolean = (target) => {
+		try { return fs.statSync(target).isFile(); } catch { return false; }
+	},
+): SettingsBodyResult<{ enabled?: boolean; exePath?: string }> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: { enabled?: boolean; exePath?: string } = {};
+	if (raw.enabled !== undefined) {
+		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+		settings.enabled = raw.enabled;
+	}
+	if (raw.exePath !== undefined && raw.exePath !== null && raw.exePath !== "") {
+		if (typeof raw.exePath !== "string" || raw.exePath.length > 4096) {
+			return { ok: false, error: "exePath must be an absolute path to an existing .exe file" };
+		}
+		const trimmed = raw.exePath.trim();
+		// Check the original string first: resolve() would promote a relative
+		// path to an absolute one and let it through.
+		if (!path.isAbsolute(trimmed)) {
+			return { ok: false, error: "exePath must be an absolute path to an existing .exe file" };
+		}
+		const target = path.resolve(trimmed);
+		if (!/\.exe$/i.test(target) || !isFile(target)) {
+			return { ok: false, error: "exePath must be an absolute path to an existing .exe file" };
+		}
+		settings.exePath = target;
+	}
+	return { ok: true, settings };
 }
 
 /** antigravity: explicit app-wide opt-in. Empty section resets to off. */

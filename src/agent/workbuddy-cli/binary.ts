@@ -163,3 +163,55 @@ export function getWorkBuddyBinary(): CliBinary | null {
 		isFile,
 	});
 }
+
+// ─── Configured-only entry (2026-12-19) ────────────────────────────────────
+// The D4 discovery above is deliberately retained as dead-code / fallback,
+// but NO production path calls it any more. The user downloads the native
+// CodeBuddy CLI EXE and pins its absolute path in Settings; the exe carries
+// its own runtime, so there is no node script, no prefixArgs and no
+// ELECTRON_RUN_AS_NODE. Restoring auto-discovery later is a one-line switch
+// of the production call sites back to getWorkBuddyBinary().
+
+export type ConfiguredBinaryLookup = {
+	exePath?: string;
+	platform: NodeJS.Platform;
+	isFile: (path: string) => boolean;
+};
+
+/** Pure, injectable resolver: a configured, existing native EXE or nothing. */
+export function resolveConfiguredBinary(lookup: ConfiguredBinaryLookup): CliBinary | null {
+	const raw = lookup.exePath?.trim();
+	if (!raw) return null;
+	const paths = lookup.platform === "win32" ? path.win32 : path.posix;
+	// Check the ORIGINAL input: resolve() would turn a relative path into an
+	// absolute one and silently accept it.
+	if (!paths.isAbsolute(raw)) return null;
+	const target = paths.resolve(raw);
+	if (!paths.isAbsolute(target)) return null;
+	if (lookup.platform === "win32" && !/\.exe$/i.test(target)) return null;
+	if (!lookup.isFile(target)) return null;
+	return { command: target, prefixArgs: [], label: "configured" };
+}
+
+// The agent layer NEVER imports the store adapter (architecture boundary).
+// The server registers the settings reader once at module load. In pure-agent
+// tests with no registration the provider is empty and nothing is advertised.
+let configuredExePathProvider: () => string | undefined = () => undefined;
+
+export function setConfiguredExePathProvider(provider: () => string | undefined): void {
+	configuredExePathProvider = provider;
+}
+
+/** The pinned path, as supplied by the server-side settings reader. */
+export function configuredExePath(): string | undefined {
+	return configuredExePathProvider();
+}
+
+/** Production seam: read ONLY the pinned path. No PATH scan. */
+export function getConfiguredBinary(): CliBinary | null {
+	return resolveConfiguredBinary({
+		exePath: configuredExePath(),
+		platform: process.platform,
+		isFile,
+	});
+}

@@ -67,7 +67,7 @@ export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
-export { workbuddyCliInstallationResponse } from "./workbuddy-cli.ts";
+export { workbuddyCliInstallationResponse, workbuddyCliAuthStatusResponse, workbuddyCliLoginResponse } from "./workbuddy-cli.ts";
 export { antigravityInstallationResponse } from "./antigravity.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.

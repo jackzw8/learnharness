@@ -8,6 +8,24 @@ export interface WorkBuddyCliStatus {
 	minimumVersion: string;
 }
 
+/** Read-only authentication view for the EXE-configuration screen. Never a
+ *  token/quota/billing verdict: account fields are display-only metadata
+ *  whitelisted before they ever cross to the renderer. */
+export const WORKBUDDY_CLI_AUTH_STATES = ["not-configured", "not-logged-in", "logged-in", "unknown"] as const;
+export type WorkBuddyCliAuthState = (typeof WORKBUDDY_CLI_AUTH_STATES)[number];
+
+export interface WorkBuddyCliAuthAccount {
+	nickname?: string;
+	userId?: string;
+	enterpriseName?: string;
+	authType?: string;
+}
+
+export interface WorkBuddyCliAuthStatus {
+	state: WorkBuddyCliAuthState;
+	account?: WorkBuddyCliAuthAccount;
+}
+
 // Minimum version is keyed to the CLI capabilities the adapter depends on:
 // --tools "" (verified in 2.176.0 help as "disable all"), --strict-mcp-config,
 // --mcp-config, and stable stream-json fields. It is NOT keyed to

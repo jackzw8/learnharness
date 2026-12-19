@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 
-import { getWorkBuddyBinary, type CliBinary } from "./binary.ts";
+import { getConfiguredBinary, type CliBinary } from "./binary.ts";
 import { inspectWorkBuddyInstallation, readWorkBuddyVersion, type ReadWorkBuddyVersion } from "./installation.ts";
 import type { RunWorkBuddyCli } from "./stream.ts";
 
@@ -8,7 +8,7 @@ export class WorkBuddyLaunchError extends Error {}
 
 /** Injectable seams keep all verification offline; production uses the installed CLI. */
 export function createWorkBuddyLauncher({
-	findBinary = getWorkBuddyBinary,
+	findBinary = getConfiguredBinary,
 	readVersion = readWorkBuddyVersion,
 	spawnProcess = spawn,
 }: {

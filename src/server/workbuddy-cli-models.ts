@@ -1,4 +1,4 @@
-import { getWorkBuddyBinary } from "../agent/workbuddy-cli/binary.ts";
+import { getConfiguredBinary } from "../agent/workbuddy-cli/binary.ts";
 import { readWorkBuddyModelIds, type ReadWorkBuddyModels } from "../agent/workbuddy-cli/models.ts";
 import { setWorkBuddyCliModels, workbuddyCliModels } from "../agent/workbuddy-cli/provider.ts";
 import { WORKBUDDY_CLI_PROVIDER } from "../agent/workbuddy-cli/constants.ts";
@@ -16,7 +16,7 @@ const stateGlobal = globalThis as typeof globalThis & { [STATE]?: ProbeState };
 
 export async function refreshWorkBuddyCliModels(
 	readModels: ReadWorkBuddyModels = readWorkBuddyModelIds,
-	findBinary = getWorkBuddyBinary,
+	findBinary = getConfiguredBinary,
 ): Promise<readonly string[]> {
 	const state = stateGlobal[STATE] ??= { probed: false, ids: null };
 	if (state.probed && state.ids) return state.ids;
