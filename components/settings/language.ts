@@ -11,10 +11,12 @@ export type UiLanguage = "en" | "zh";
 export const UI_LANGUAGE_KEY = "lh:ui-language";
 export const UI_LANGUAGE_EVENT = "lh:ui-language-changed";
 
+/** Self-use build: Chinese is the default. Only an explicit saved "en"
+ * opts back out, so first launch is Chinese without touching Settings. */
 export function readUiLanguage(): UiLanguage {
-	if (typeof localStorage === "undefined") return "en";
-	try { return localStorage.getItem(UI_LANGUAGE_KEY) === "zh" ? "zh" : "en"; }
-	catch { return "en"; }
+	if (typeof localStorage === "undefined") return "zh";
+	try { return localStorage.getItem(UI_LANGUAGE_KEY) === "en" ? "en" : "zh"; }
+	catch { return "zh"; }
 }
 
 export function writeUiLanguage(language: UiLanguage): void {

@@ -1,11 +1,14 @@
 /**
- * Self-use Chinese UI dictionary (2026-12-09). Framework strings only.
+ * Self-use Chinese UI dictionary (2026-12-09; teaching/practice labels added
+ * 2026-12-19). Covers the Settings surface, app chrome and teaching/practice
+ * flow UI labels.
  *
- * Curated by walking the actual Settings surface and the app chrome.
- * Whole-string exact matching: teaching content, questions, model output,
+ * Whole-string exact matching: model output, question/problem BODY text,
  * user data, brand names, model ids and theme names are never translated.
- * Adding an entry is the whole workflow when upstream adds a new label:
- * see the English text on screen, add one line here.
+ * UI labels (including teaching-flow chrome like "Question", "Model solution")
+ * are translated by adding one line here. Adding an entry is the whole
+ * workflow when upstream adds a new label: see the English text on screen,
+ * add one line here.
  */
 export const ZH_MAP: Readonly<Record<string, string>> = {
 	// ── Global chrome and navigation ────────────────────────────────────────
@@ -227,6 +230,123 @@ export const ZH_MAP: Readonly<Record<string, string>> = {
 	"Import JSON": "导入 JSON",
 	"Create a": "创建",
 	"Start a session to begin learning.": "开始一个会话以进入学习。",
+
+	// ── Teaching & practice flow (interface labels only) ───────────────────
+	// Whole-string exact matching keeps model-generated questions, answers,
+	// tutor prose and saved user data in their original language. The content
+	// roots (question-content / problem-content / chat-message) are also skipped
+	// by zh-patch as a second guard.
+	"create a new teaching session": "创建新的教学会话",
+	"create a new practice session": "创建新的练习会话",
+	"No sessions yet.": "还没有会话。",
+	"No sessions match.": "没有匹配的会话。",
+	"Extract files…": "提取文件…",
+	"Extract files into the graph": "提取文件到知识图谱",
+	"Extracting…": "正在提取…",
+	"What do you want to practice?": "你想练习什么？",
+	"Close sidebar": "关闭侧边栏",
+	"Open sidebar": "打开侧边栏",
+	"Search…": "搜索…",
+	"Search sessions": "搜索会话",
+	"Show right panel": "显示右侧面板",
+	"Right panel": "右侧面板",
+	"Resize right panel": "调整右侧面板大小",
+	"Start dictation": "开始语音输入",
+	"Move outside folders": "移到文件夹外",
+	"Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem.": "从知识图谱中选择节点、描述你想练习的内容，或带来你自己的题目。",
+	"Pick nodes": "选择节点",
+	"Set up your models": "配置你的模型",
+	"New practice session": "新建练习会话",
+	"Practice session": "练习会话",
+	"Practice these": "练习这些",
+	"Start session": "开始会话",
+	"Go to teaching step": "跳转到教学步骤",
+	"Show in the lesson": "在课程中显示",
+	"Next problem": "下一题",
+	"The full plan": "完整计划",
+	"Open the full plan": "打开完整计划",
+	"Close the plan": "关闭计划",
+	"Plan diagram": "计划图",
+
+	// Question card: modes, outcomes and field labels
+	"Check your understanding": "检查你的理解",
+	"Check": "检查",
+	"Explain": "讲解",
+	"Prediction": "预测",
+	"Probe": "探测",
+	"Recall": "回忆",
+	"Question": "问题",
+	"Your answer": "你的答案",
+	"YOUR THINKING": "你的思考",
+	"AGENT’S THINKING": "代理的思考",
+	"Submit thinking": "提交思考",
+	"Submit": "提交",
+	"Answering": "作答中",
+	"Evaluating": "评估中",
+	"Probing": "探测中",
+	"Working": "处理中",
+	"Waiting for input": "等待输入",
+	"Try again": "再试一次",
+	"Retry answer": "重试答案",
+	"Retry syncing": "重试同步",
+	"Question dismissed": "问题已忽略",
+	"Dismiss this question?": "忽略这个问题？",
+	"Question is no longer ready": "问题已不可用",
+	"Problem is no longer ready": "题目已不可用",
+	"Discard this problem?": "放弃这道题？",
+	"The answer: ": "答案：",
+	"Why: ": "原因：",
+	"Show the quoted tutor text": "显示引用的导师原文",
+	"Thinking": "思考中",
+	"Prober, teacher": "探测代理、导师",
+	"Fit plan to screen": "使计划适应屏幕",
+	"Session Find": "会话查找",
+	"Rename session": "重命名会话",
+	"No sessions recorded.": "暂无会话记录。",
+	"THE ASYNC PROTOCOL": "异步协议",
+
+	// Practice card: outcome chips and detail labels
+	"Solved": "已解决",
+	"Solved with hints": "借助提示解决",
+	"Surrendered": "已放弃",
+	"Moved on": "已跳过",
+	"Dismissed": "已忽略",
+	"Retest": "重新测试",
+	"Hint rung": "提示层级",
+	"Miss class": "错误类型",
+	"Mode": "模式",
+	"Model solution": "参考答案",
+	"Outcome": "结果",
+
+	// Side questions / threads
+	"Ask a side question": "提出追问",
+	"Ask a side question about this selection": "就此选中内容追问",
+	"Send side question": "发送追问",
+	"Stop side answer": "停止追问回答",
+	"Open side conversation": "打开追问对话",
+	"Close side conversation": "关闭追问对话",
+	"Dock side conversation": "停靠追问对话",
+	"Float side conversation": "浮动追问对话",
+	"Dictate side question": "语音输入追问",
+	"Start side dictation": "开始追问语音输入",
+	"Stop side dictation": "停止追问语音输入",
+
+	// Attachments in teaching sessions
+	"Attach files": "附加文件",
+	"Attach files or a folder": "附加文件或文件夹",
+	"Attach your material with the paperclip or drag and drop.": "用回形针按钮或拖放来附加你的资料。",
+	"For lessons, attach material to a session instead.": "课程资料请附加到会话中。",
+	"Drop to attach file paths": "拖放以附加文件路径",
+	"Submitted image": "已提交图片",
+	"Images to send": "待发送图片",
+
+	// Session flow: send, cost and misc status
+	"Send": "发送",
+	"Cost": "费用",
+	"Covered": "已覆盖",
+	"Unpriced": "未计价",
+	"Price unavailable": "价格不可用",
+	"Copied": "已复制",
 
 	// ── New session / agent slots ────────────────────────────────────────────
 	"New session": "新会话",

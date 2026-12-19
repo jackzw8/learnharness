@@ -1,12 +1,14 @@
 "use client";
 
 /**
- * Self-use Chinese UI patch (2026-12-09). Mounted once in app/layout.tsx.
+ * Self-use Chinese UI patch (2026-12-09; default-on since 2026-12-19).
+ * Mounted once in app/layout.tsx. Chinese is the default locale — only an
+ * explicit saved "en" opts out.
  *
- * Scope: framework chrome only. The map contains curated UI labels, and
- * matching is whole-string exact, so teaching content, questions, model
- * output and user data can never be translated. A few known content roots
- * are additionally skipped as a belt-and-braces guard.
+ * Scope: framework chrome plus teaching/practice flow UI labels. The map
+ * contains curated UI labels, and matching is whole-string exact, so model
+ * output, question/problem BODY text and user data can never be translated.
+ * Known content roots are additionally skipped as a belt-and-braces guard.
  *
  * Upstream-safe: this file, i18n/zh-map.ts and settings/language.ts are new;
  * the only existing-file change is one line in app/layout.tsx.
@@ -16,6 +18,7 @@ import { translateUiText } from "@/i18n/zh-map";
 import { readUiLanguage, UI_LANGUAGE_EVENT, type UiLanguage } from "@/components/settings/language";
 
 /** Content surfaces that must stay in their original language. */
+/** For TEXT NODES only: never translate user/authored content. */
 const SKIP_SELECTOR = [
 	"[data-lh-zh-skip]",
 	"[contenteditable='true']",
@@ -24,6 +27,13 @@ const SKIP_SELECTOR = [
 	"[data-testid='chat-message']",
 	"[data-testid='question-content']",
 	"[data-testid='problem-content']",
+].join(",");
+
+/** For ATTRIBUTES: only skip explicit opt-outs and code/data roots; an
+ * input's aria-label/title/placeholder is UI chrome, not its content. */
+const SKIP_ATTR_SELECTOR = [
+	"[data-lh-zh-skip]",
+	"script", "style", "code", "pre",
 ].join(",");
 
 const ATTRS = ["title", "aria-label", "placeholder"] as const;
@@ -53,7 +63,7 @@ function translatedNode(node: Node, language: UiLanguage): void {
 }
 
 function translatedAttrs(element: Element, language: UiLanguage): void {
-	if (!(element instanceof HTMLElement) || element.closest(SKIP_SELECTOR)) return;
+	if (!(element instanceof HTMLElement) || element.closest(SKIP_ATTR_SELECTOR)) return;
 	const stored = originals.get(element);
 	const original: Original = { text: "", attrs: { ...(stored?.attrs ?? {}) } };
 	let touched = false;
@@ -90,16 +100,30 @@ export function ZhPatch(): null {
 		run();
 		const observer = new MutationObserver((records) => {
 			for (const record of records) {
+				// React often fills an existing text node (characterData) instead of
+				// adding a new one — handle that target or late labels stay English.
+				if (record.type === "characterData" && record.target.nodeType === Node.TEXT_NODE) {
+					translatedNode(record.target, language);
+				}
+				// React re-applies English aria-label/title/placeholder after hydration;
+				// watching attributes keeps those labels Chinese.
+				if (record.type === "attributes" && record.target instanceof Element) {
+					translatedAttrs(record.target, language);
+				}
 				for (const added of record.addedNodes) {
 					if (added.nodeType === Node.TEXT_NODE) translatedNode(added, language);
 					else if (added instanceof Element) {
+						// translate the added element's OWN attrs (apply() only
+						// walks descendants, so a freshly added button with an
+						// aria-label would otherwise stay English).
 						translatedNode(added, language);
+						translatedAttrs(added, language);
 						apply(added, language);
 					}
 				}
 			}
 		});
-		observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+		observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [...ATTRS] });
 		const onLanguage = (event: Event) => {
 			const next = (event as CustomEvent<{ language?: UiLanguage }>).detail?.language;
 			if (next === "zh" || next === "en") run(next);
