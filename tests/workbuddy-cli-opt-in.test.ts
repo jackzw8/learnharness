@@ -33,12 +33,13 @@ test("the registered provider is reachable through the shared engine catalog", (
 	assert.equal(models.getModels(WORKBUDDY_CLI_PROVIDER).length, WORKBUDDY_CLI_FALLBACK_MODELS.length);
 });
 
-function setup(t: TestContext) {
+function setup(t: TestContext): string {
 	const previous = readSettings();
 	const path = process.env.PATH;
 	const dir = mkdtempSync(join(tmpdir(), "workbuddy-opt-in-"));
-	// Never executed: only installation discovery observes this marker.
-	writeFileSync(join(dir, process.platform === "win32" ? "codebuddy.exe" : "codebuddy"), "", { mode: 0o755 });
+	// Never executed: only the configured-EXE path validator sees this marker.
+	const exePath = join(dir, process.platform === "win32" ? "codebuddy.exe" : "codebuddy");
+	writeFileSync(exePath, "", { mode: 0o755 });
 	process.env.PATH = `${dir}${delimiter}${path ?? ""}`;
 	t.after(() => {
 		if (previous) writeSettings(previous); else rmSync(SETTINGS_FILE, { force: true });
@@ -46,6 +47,7 @@ function setup(t: TestContext) {
 		rmSync(dir, { recursive: true, force: true });
 	});
 	writeSettings({ version: 1 });
+	return exePath;
 }
 async function save(body: unknown) {
 	return PUT(new Request("http://test/api/settings/workbuddyCli", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
@@ -63,17 +65,17 @@ test("opt-in parses strictly and malformed stored values never enable the CLI", 
 	assert.equal(sanitizeUserSettings({ version: 1 })?.workbuddyCli, undefined);
 });
 
-test("default off even with an installed binary; section writes toggle availability but preserve saved pins and unrelated settings", async (t) => {
-	setup(t);
+test("default off even with a configured EXE; section writes toggle availability but preserve saved pins and unrelated settings", async (t) => {
+	const exePath = setup(t);
 	const models = { strong: { model: { provider: WORKBUDDY_CLI_PROVIDER, id: "balanced-model" } }, cheap: { model: { provider: WORKBUDDY_CLI_PROVIDER, id: "deep-model" } } };
-	writeSettings({ version: 1, models, graph: { enabled: false }, futureSection: { keep: 1 } });
+	writeSettings({ version: 1, models, graph: { enabled: false }, futureSection: { keep: 1 }, workbuddyCli: { exePath } });
 	assert.equal(workbuddyCliEnabled(), false); assert.equal(workbuddyCliAvailable(), false);
 	assert.equal(providerKeyPresent(WORKBUDDY_CLI_PROVIDER), false);
 	assert(!modelCatalog().models.some((m) => m.provider === WORKBUDDY_CLI_PROVIDER));
-	assert.equal((await save({ enabled: true })).status, 200);
+	assert.equal((await save({ enabled: true, exePath })).status, 200);
 	assert.equal(workbuddyCliEnabled(), true); assert.equal(workbuddyCliAvailable(), true);
 	assert.equal(modelCatalog().models.filter((m) => m.provider === WORKBUDDY_CLI_PROVIDER).length, WORKBUDDY_CLI_FALLBACK_MODELS.length);
-	assert.equal((await save({ enabled: false })).status, 200);
+	assert.equal((await save({ enabled: false, exePath })).status, 200);
 	assert.equal(workbuddyCliAvailable(), false);
 	assert(!modelCatalog().models.some((m) => m.provider === WORKBUDDY_CLI_PROVIDER));
 	assert.deepEqual(readSettings()?.models, models);
